@@ -35,6 +35,7 @@ struct SlamOptions {
   int matchPoints = 150;
   double matchCell = 0.5;
   double matchRange = 30.0;
+  double speedSeconds = 0.3;  // averaging time of the speed used as a guess
 
   // A scan becomes a node of the graph after this much motion or time.
   double nodeDistance = 0.2;
@@ -45,17 +46,22 @@ struct SlamOptions {
   // Back end.
   LoopSearchOptions loopSearch;
   int loopPoints = 180;
+  double driftPerMetre = 0.05, turnDriftPerMetre = 0.004;  // widens the search over time
   double maxLoopDistance = 15.0;  // between a node and the middle of a submap
   int loopEveryNthNode = 3;
   int loopSearchesPerScan = 1;    // spreads the work out over time
   double loopRefinedScore = 0.6;  // needed after fine matching
-  double maxContradiction = 0.08; // see contradiction() in scan_matcher.hpp
+  double maxContradiction = 0.08;  // see contradiction() in scan_matcher.hpp
   int optimizeEveryNodes = 15;
 
-  // Standard deviations, in metres and radians.
-  double nodeSigmaTranslation = 0.05, nodeSigmaRotation = 0.01;
+  // Standard deviations, in metres and radians. The step values say how far the
+  // front end may drift from one node to the next, even when the scan fits well.
+  double stepSigmaTranslation = 0.01, stepSigmaRotation = 0.0015;
   double loopSigmaTranslation = 0.05, loopSigmaRotation = 0.01;
   double loopRobustScale = 3.0;
+  // Trust in the motion guess per step, where the scan leaves the pose open.
+  double hintSigma = 0.03;      // metres, with a measured translation
+  double coastingSigma = 0.3;   // metres, when assuming that the last motion goes on
 };
 
 // What is known about the motion since the previous scan, from wheels or a gyro.
@@ -67,15 +73,19 @@ struct MotionHint {
 
 struct Node {
   double time = 0.0;
+  double travelled = 0.0;  // metres since the start, by the front end
   Pose2 local, global;
   Scan scan;          // thinned, for drawing the final map
   PointCloud points;  // thinned further, for loop search
 };
 
+// A piece of map drawn from consecutive scans. It is treated as rigid and moves with
+// its anchor, the node in its middle.
 struct Submap {
   Pose2 local, global;
   OccupancyGrid grid;
   int firstNode = 0, lastNode = 0;
+  int anchor() const { return (firstNode + lastNode) / 2; }
   bool finished = false;
 };
 
@@ -90,7 +100,7 @@ struct LoopEdge {
 struct SlamStats {
   std::int64_t scans = 0;
   std::int64_t loopSearches = 0;
-  std::int64_t loopEvaluations = 0;
+  std::int64_t loopEvaluations = 0;  // poses scored in searches that found something
   int optimizations = 0;
   double lastOptimizeSeconds = 0.0;
   double matchSeconds = 0.0, loopSeconds = 0.0, optimizeSeconds = 0.0;
@@ -113,6 +123,7 @@ class Slam {
   const std::vector<Submap>& submaps() const { return submaps_; }
   const std::vector<LoopEdge>& loops() const { return loops_; }
   const SlamStats& stats() const { return stats_; }
+  double lastScore() const { return lastScore_; }
   std::size_t pendingSearches() const { return pending_.size(); }
   // Goes up whenever global poses change, so that a drawn map can be refreshed.
   int revision() const { return stats_.optimizations; }
@@ -122,6 +133,7 @@ class Slam {
 
   // Settings that may be changed while running.
   SlamOptions& options() { return options_; }
+  const SlamOptions& options() const { return options_; }
 
  private:
   struct Search {
@@ -135,19 +147,23 @@ class Slam {
   void runSearch();
   const LoopMatcher& matcherFor(int submap);
   void optimize();
+  void placeSubmaps();
 
   SlamOptions options_;
   Pose2 pose_;               // local
   Pose2 lastMotion_;
   double lastMotionSeconds_ = 0.0;
   double lastTime_ = 0.0;
+  double lastScore_ = 0.0;
+  bool hintedTranslation_ = false;
   std::vector<Node> nodes_;
   std::vector<Submap> submaps_;
   std::vector<int> active_;  // one or two submaps still being filled
-  std::vector<PoseEdge> nodeEdges_, loopEdges_;  // submap index in `from`, node in `to`
+  std::vector<PoseEdge> stepEdges_, loopEdges_;  // between nodes
   std::vector<LoopEdge> loops_;
   std::deque<Search> pending_;
   std::deque<std::pair<int, std::unique_ptr<LoopMatcher>>> matchers_;  // recently used
+  double closedUpTo_ = 0.0;  // distance travelled at the latest point tied in by a loop
   int loopsAtLastOptimize_ = 0;
   int nodesAtLastOptimize_ = 0;
   SlamStats stats_;

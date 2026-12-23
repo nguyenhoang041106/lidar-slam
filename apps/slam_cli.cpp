@@ -1,4 +1,5 @@
 // Command line front end. Run without arguments for help.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -8,9 +9,11 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/consistency.hpp"
 #include "core/slam.hpp"
 #include "io/g2o.hpp"
 #include "io/image.hpp"
+#include "io/scan_log.hpp"
 #include "sim/simulation.hpp"
 
 using namespace slam;
@@ -21,6 +24,8 @@ const char* kHelp =
     "slam sim [--world office|warehouse|corridors] [--seed N] [--wheel-error X]\n"
     "         [--minutes M] [--mode full|no-loops|wheels] [--out PREFIX]\n"
     "    Lets a simulated robot explore a building and map it.\n"
+    "slam run LOG.scans [--mode full|no-loops] [--out PREFIX]\n"
+    "    Maps a recording made with tools/bag_to_scans.py.\n"
     "slam graph IN.g2o [OUT.g2o]\n"
     "    Optimises a pose graph from no starting guess.\n";
 
@@ -91,6 +96,65 @@ int runSimulation(const Arguments& a) {
   return 0;
 }
 
+SlamOptions recordingOptions() {
+  // A person carries the scanner and nothing counts their steps, so the guess for
+  // each scan is poorer than on wheels, and the building is larger.
+  SlamOptions options;
+  options.matchPoints = 200;
+  // People walk past and doors move, so more beams may disagree with the old map.
+  options.maxContradiction = 0.25;
+  options.nodesPerSubmap = 120;
+  options.maxLoopDistance = 20.0;
+  options.loopSearchesPerScan = 2;
+  return options;
+}
+
+double percentile(std::vector<double> values, double share) {
+  if (values.empty()) return 0.0;
+  std::sort(values.begin(), values.end());
+  return values[static_cast<std::size_t>(share * (values.size() - 1))];
+}
+
+int runRecording(const std::string& path, const Arguments& a) {
+  const auto log = readScanLog(path);
+  SlamOptions options = recordingOptions();
+  setMode(options, get(a, "mode", "full"));
+  const auto start = std::chrono::steady_clock::now();
+  Slam slam(options);
+  for (const auto& record : log) slam.addScan(record.scan, {std::nullopt, record.turn});
+  slam.finish();
+  const double took = seconds(start);
+
+  const auto estimate = globalPoses(slam);
+  double length = 0.0;
+  for (std::size_t k = 1; k < estimate.size(); ++k)
+    length += estimate[k - 1].between(estimate[k]).translation().norm();
+  int outliers = 0;
+  for (const auto& loop : slam.loops()) outliers += loop.outlier;
+  const SlamStats& stats = slam.stats();
+  std::printf("%s: %zu scans over %.0f s, %.0f m walked\n", path.c_str(), log.size(),
+              log.empty() ? 0.0 : log.back().scan.time - log.front().scan.time, length);
+  std::printf("  %zu nodes, %zu submaps, %zu loops (%d outliers)\n", slam.nodes().size(),
+              slam.submaps().size(), slam.loops().size(), outliers);
+  std::printf("  %.1f s of computing: matching %.1f, loops %.1f, optimising %.1f\n", took,
+              stats.matchSeconds, stats.loopSeconds, stats.optimizeSeconds);
+  std::vector<double> global, local;
+  for (const auto& check : checkRevisits(slam)) {
+    global.push_back(check.errorGlobal);
+    local.push_back(check.errorLocal);
+  }
+  std::printf("  %zu places checked with unused scans, distance between visits (median, 90%%):\n"
+              "    without loop closure %.3f m, %.3f m; with it %.3f m, %.3f m\n",
+              global.size(), percentile(local, 0.5), percentile(local, 0.9),
+              percentile(global, 0.5), percentile(global, 0.9));
+  if (a.count("out")) {
+    Image image = Image::fromGrid(slam.renderMap());
+    image.trace(estimate, {42, 120, 214});
+    image.writePng(a.at("out") + ".png");
+  }
+  return 0;
+}
+
 int runGraph(int argc, char** argv) {
   std::ifstream in(argv[2]);
   if (!in) throw std::runtime_error(std::string("cannot read ") + argv[2]);
@@ -116,6 +180,7 @@ int main(int argc, char** argv) {
   try {
     const std::string command = argc > 1 ? argv[1] : "";
     if (command == "sim") return runSimulation(parse(argc, argv, 2));
+    if (command == "run" && argc > 2) return runRecording(argv[2], parse(argc, argv, 3));
     if (command == "graph" && argc > 2) return runGraph(argc, argv);
     std::fputs(kHelp, command.empty() || command == "--help" ? stdout : stderr);
     return command.empty() || command == "--help" ? 0 : 2;

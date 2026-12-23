@@ -24,13 +24,14 @@ Information invert(const Information& m) {
   return out;
 }
 
-// What the match says about the pose, blurred by the errors inside a submap, which
-// no single match can see.
-Information loopInformation(Information match, double sigmaTranslation, double sigmaRotation) {
-  // Where the scan says nothing, allow the pose to be off by about two metres.
-  match[0] += 0.25;
-  match[4] += 0.25;
-  match[8] += 0.25;
+// What a match says about the pose, given that something else fixes the pose to
+// within `openSigma` even where the scan says nothing, and blurred by errors of the
+// map itself, which the match cannot see.
+Information blurred(Information match, double openSigma, double sigmaTranslation,
+                    double sigmaRotation) {
+  match[0] += 1.0 / (openSigma * openSigma);
+  match[4] += 1.0 / (openSigma * openSigma);
+  match[8] += 1.0;
   Information covariance = invert(match);
   covariance[0] += sigmaTranslation * sigmaTranslation;
   covariance[4] += sigmaTranslation * sigmaTranslation;
@@ -43,9 +44,8 @@ Information loopInformation(Information match, double sigmaTranslation, double s
 Slam::Slam(const SlamOptions& options) : options_(options) {}
 
 Pose2 Slam::correction() const {
-  if (submaps_.empty()) return {};
-  const Submap& s = submaps_[active_.empty() ? submaps_.size() - 1 : active_.front()];
-  return s.global * s.local.inverse();
+  if (nodes_.empty()) return {};
+  return nodes_.back().global * nodes_.back().local.inverse();
 }
 
 Pose2 Slam::pose() const { return correction() * pose_; }
@@ -62,6 +62,7 @@ bool Slam::addScan(const Scan& scan, const MotionHint& hint) {
     const double k = dt / lastMotionSeconds_;
     motion = {lastMotion_.x * k, lastMotion_.y * k, lastMotion_.theta * k};
   }
+  hintedTranslation_ = hint.translation.has_value();
   if (hint.translation) {
     motion.x = hint.translation->x;
     motion.y = hint.translation->y;
@@ -77,9 +78,18 @@ bool Slam::addScan(const Scan& scan, const MotionHint& hint) {
     const ScanMatch match =
         matchScan(submap.grid, points, submap.local.between(pose_), options_.matching);
     if (!points.empty()) pose_ = submap.local * match.pose;
+    lastScore_ = match.score;
   }
   if (dt > 0.0) {
-    lastMotion_ = before.between(pose_);
+    // Single steps are noisy, so the speed is averaged over a short while.
+    const Pose2 step = before.between(pose_);
+    const double share =
+        lastMotionSeconds_ > 0.0 ? 1.0 - std::exp(-dt / options_.speedSeconds) : 1.0;
+    const double k = lastMotionSeconds_ > 0.0 ? dt / lastMotionSeconds_ : 0.0;
+    const Vec2 carried{lastMotion_.x * k, lastMotion_.y * k};
+    lastMotion_ = {carried.x + share * (step.x - carried.x),
+                   carried.y + share * (step.y - carried.y),
+                   lastMotion_.theta * k + share * (step.theta - lastMotion_.theta * k)};
     lastMotionSeconds_ = dt;
   }
   stats_.matchSeconds += secondsSince(start);
@@ -108,6 +118,9 @@ void Slam::addNode(const Scan& scan) {
   Node node;
   node.time = scan.time;
   node.local = pose_;
+  if (index > 0)
+    node.travelled = nodes_.back().travelled +
+                     (pose_.translation() - nodes_.back().local.translation()).norm();
   node.global = correction() * pose_;
   node.points = adaptiveFilter(scan.hits, options_.loopPoints, 0.9, 30.0);
   node.scan.time = scan.time;
@@ -133,13 +146,23 @@ void Slam::addNode(const Scan& scan) {
     const Pose2 relative = submap.local.between(pose_);
     submap.grid.insert(scan, relative);
     submap.lastNode = index;
+  }
+  if (index > 0) {
+    // The measured step from the node before. Along a bare corridor the match leaves
+    // one direction open, and only the motion guess holds it.
+    const Submap& reference = submaps_[active_.front()];
     PoseEdge edge;
-    edge.from = s;
+    edge.from = index - 1;
     edge.to = index;
-    edge.measured = relative;
+    edge.measured = nodes_[index - 1].local.between(pose_);
+    Information match{};
+    if (options_.scanMatching)
+      match = matchInformation(reference.grid, nodes_[index].points,
+                               reference.local.between(pose_));
     edge.information =
-        informationFromSigmas(options_.nodeSigmaTranslation, options_.nodeSigmaRotation);
-    nodeEdges_.push_back(edge);
+        blurred(match, hintedTranslation_ ? options_.hintSigma : options_.coastingSigma,
+                options_.stepSigmaTranslation, options_.stepSigmaRotation);
+    stepEdges_.push_back(edge);
   }
 
   if (index % options_.loopEveryNthNode == 0)
@@ -160,7 +183,7 @@ void Slam::queueSearch(int submap, int node) {
   const Submap& s = submaps_[submap];
   const int margin = options_.nodesPerSubmap / 2;
   if (node > s.firstNode - margin && node < s.lastNode + margin) return;
-  const Vec2 middle = nodes_[(s.firstNode + s.lastNode) / 2].global.translation();
+  const Vec2 middle = nodes_[s.anchor()].global.translation();
   if ((nodes_[node].global.translation() - middle).norm() > options_.maxLoopDistance) return;
   pending_.push_back({submap, node});
 }
@@ -186,8 +209,17 @@ void Slam::runSearch() {
   const Node& node = nodes_[search.node];
   const Pose2 guess = submap.global.between(node.global);
 
+  // The search has to cover the drift since the last loop. Right after one, a small
+  // window will do, which is many times faster.
+  const int later = std::max(search.node, submap.anchor());
+  const double open = std::max(0.0, nodes_[later].travelled - closedUpTo_);
+  LoopSearchOptions window = options_.loopSearch;
+  window.linearWindow = std::min(window.linearWindow, 2.0 + options_.driftPerMetre * open);
+  window.angularWindow =
+      std::min(window.angularWindow, 0.1 + options_.turnDriftPerMetre * open);
+
   ++stats_.loopSearches;
-  const auto found = matcherFor(search.submap).match(node.points, guess, options_.loopSearch);
+  const auto found = matcherFor(search.submap).match(node.points, guess, window);
   if (found) {
     stats_.loopEvaluations += found->evaluations;
     ScanMatchOptions fine;
@@ -195,15 +227,16 @@ void Slam::runSearch() {
     const ScanMatch match = matchScan(submap.grid, node.points, found->pose, fine);
     if (match.score >= options_.loopRefinedScore &&
         contradiction(submap.grid, node.points, match.pose) <= options_.maxContradiction) {
+      // Where the match leaves a direction open, allow two metres.
       PoseEdge edge;
-      edge.from = search.submap;
+      edge.from = submap.anchor();
       edge.to = search.node;
-      edge.measured = match.pose;
-      edge.information =
-          loopInformation(matchInformation(submap.grid, node.points, match.pose),
-                          options_.loopSigmaTranslation, options_.loopSigmaRotation);
+      edge.measured = nodes_[edge.from].local.between(submap.local * match.pose);
+      edge.information = blurred(matchInformation(submap.grid, node.points, match.pose), 2.0,
+                                 options_.loopSigmaTranslation, options_.loopSigmaRotation);
       edge.robustScale = options_.loopRobustScale;
       loopEdges_.push_back(edge);
+      closedUpTo_ = std::max(closedUpTo_, nodes_[later].travelled);
       loops_.push_back({search.submap, search.node, match.pose, match.score,
                         (match.pose.translation() - guess.translation()).norm(), false});
     }
@@ -213,35 +246,44 @@ void Slam::runSearch() {
 
 void Slam::optimize() {
   const auto start = std::chrono::steady_clock::now();
-  const int offset = static_cast<int>(submaps_.size());
   std::vector<Pose2> poses;
-  poses.reserve(submaps_.size() + nodes_.size());
-  for (const Submap& s : submaps_) poses.push_back(s.global);
+  poses.reserve(nodes_.size());
   for (const Node& n : nodes_) poses.push_back(n.global);
-  std::vector<PoseEdge> edges;
-  edges.reserve(nodeEdges_.size() + loopEdges_.size());
-  for (const auto* list : {&nodeEdges_, &loopEdges_})
-    for (PoseEdge edge : *list) {
-      edge.to += offset;
-      edges.push_back(edge);
-    }
+  std::vector<PoseEdge> edges = stepEdges_;
+  edges.insert(edges.end(), loopEdges_.begin(), loopEdges_.end());
+
+  // After a long drift even a true loop looks like an outlier at first. So start
+  // tolerant and tighten: true loops pull the map together, and those that still
+  // disagree afterwards lose their say.
   OptimizeOptions solver;
-  solver.maxIterations = 20;
-  solver.relativeTolerance = 1e-5;
-  optimizePoses(poses, edges, {}, solver);
-  for (std::size_t s = 0; s < submaps_.size(); ++s) submaps_[s].global = poses[s];
-  for (std::size_t n = 0; n < nodes_.size(); ++n) nodes_[n].global = poses[offset + n];
+  solver.maxIterations = 10;
+  solver.relativeTolerance = 1e-4;
+  for (double tolerance : {16.0, 4.0, 1.0}) {
+    for (std::size_t k = stepEdges_.size(); k < edges.size(); ++k)
+      edges[k].robustScale = options_.loopRobustScale * tolerance;
+    optimizePoses(poses, edges, {}, solver);
+  }
+  for (std::size_t n = 0; n < nodes_.size(); ++n) nodes_[n].global = poses[n];
+  placeSubmaps();
 
   const double limit = options_.loopRobustScale * options_.loopRobustScale * 4.0;
-  for (std::size_t k = 0; k < loops_.size(); ++k)
-    loops_[k].outlier = edgeChiSquared(submaps_[loops_[k].submap].global,
-                                       nodes_[loops_[k].node].global, loopEdges_[k]) > limit;
-
+  for (std::size_t k = 0; k < loops_.size(); ++k) {
+    const PoseEdge& edge = loopEdges_[k];
+    loops_[k].outlier =
+        edgeChiSquared(nodes_[edge.from].global, nodes_[edge.to].global, edge) > limit;
+  }
   loopsAtLastOptimize_ = static_cast<int>(loops_.size());
   nodesAtLastOptimize_ = static_cast<int>(nodes_.size());
   ++stats_.optimizations;
   stats_.lastOptimizeSeconds = secondsSince(start);
   stats_.optimizeSeconds += stats_.lastOptimizeSeconds;
+}
+
+void Slam::placeSubmaps() {
+  for (Submap& submap : submaps_) {
+    const Node& anchor = nodes_[submap.anchor()];
+    submap.global = anchor.global * anchor.local.between(submap.local);
+  }
 }
 
 void Slam::finish() {
