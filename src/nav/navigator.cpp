@@ -125,19 +125,21 @@ bool Navigator::plan(const OccupancyGrid& map, const Pose2& pose) {
       }
   } else {
     // Frontiers: reachable cells next to unknown ones, grouped into clusters.
-    std::vector<char> frontier(cost.size(), 0);
+    enum class Mark { None, Frontier, Clustered };
+    std::vector<Mark> frontier(cost.size(), Mark::None);
     for (int y = 1; y + 1 < h; ++y)
       for (int x = 1; x + 1 < w; ++x) {
         if (cost[index(x, y)] == kFar) continue;
         for (int k = 0; k < 4; ++k)
-          if (map.cells()[index(x + kDx[k], y + kDy[k])] == 0) frontier[index(x, y)] = 1;
+          if (map.cells()[index(x + kDx[k], y + kDy[k])] == 0)
+            frontier[index(x, y)] = Mark::Frontier;
       }
     double best = 1e300;
     std::vector<std::size_t> cluster;
     for (std::size_t first = 0; first < frontier.size(); ++first) {
-      if (frontier[first] != 1) continue;
+      if (frontier[first] != Mark::Frontier) continue;
       cluster.assign(1, first);
-      frontier[first] = 2;
+      frontier[first] = Mark::Clustered;
       std::size_t nearest = first;
       for (std::size_t k = 0; k < cluster.size(); ++k) {
         const int x = static_cast<int>(cluster[k] % w), y = static_cast<int>(cluster[k] / w);
@@ -145,8 +147,8 @@ bool Navigator::plan(const OccupancyGrid& map, const Pose2& pose) {
         for (int j = 0; j < 8; ++j) {
           const int nx = x + kDx[j], ny = y + kDy[j];
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          if (frontier[index(nx, ny)] != 1) continue;
-          frontier[index(nx, ny)] = 2;
+          if (frontier[index(nx, ny)] != Mark::Frontier) continue;
+          frontier[index(nx, ny)] = Mark::Clustered;
           cluster.push_back(index(nx, ny));
         }
       }

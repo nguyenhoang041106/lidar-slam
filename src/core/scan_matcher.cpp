@@ -74,6 +74,21 @@ ScanMatch matchScan(const OccupancyGrid& grid, const PointCloud& points, const P
   out.pose = guess;
   if (points.empty()) return out;
 
+  if (options.turnWindow > 0.0) {
+    const int steps = static_cast<int>(std::lround(options.turnWindow / options.turnStep));
+    double best = scanScore(grid, points, guess);
+    for (int k = 1; k <= steps; ++k)
+      for (int side : {-1, 1}) {
+        const Pose2 turned{guess.x, guess.y, guess.theta + side * k * options.turnStep};
+        // The margin keeps the guess where the scan has no opinion.
+        const double score = scanScore(grid, points, turned) - 0.02;
+        if (score > best) {
+          best = score;
+          out.pose.theta = wrapAngle(turned.theta);
+        }
+      }
+  }
+
   NormalEquations current = build(grid, points, out.pose, guess, options);
   double damping = 1e-4;
   for (; out.iterations < options.maxIterations; ++out.iterations) {

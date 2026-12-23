@@ -19,6 +19,10 @@ struct ScanMatchOptions {
   double translationWeight = 5.0;   // per metre
   double rotationWeight = 5.0;      // per radian
   int maxIterations = 20;
+  // Before the fine step, headings this far to both sides of the guess are tried. A
+  // small error in heading moves far points by more than the fine step can see.
+  double turnWindow = 0.0;     // radians, 0 for none
+  double turnStep = 0.0125;
 };
 
 struct ScanMatch {

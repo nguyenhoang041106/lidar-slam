@@ -133,7 +133,10 @@ function start() {
   });
 }
 
-function showRunning() { $('run').textContent = state.running ? 'Pause' : 'Go on'; }
+function showRunning() {
+  $('run').textContent = state.running ? 'Pause' : 'Go on';
+  $('run').disabled = Boolean(state.frame?.finished);
+}
 
 function showWheelError() {
   $('wheel-error-value').textContent = `${Number($('wheel-error').value)}×`;
@@ -203,6 +206,8 @@ function showNumbers(frame) {
   }
   chart.draw();
   if (frame.finished || $('table').childElementCount === 0) chart.fillTable($('table'));
+
+  showRunning();
 
   const atEnd = !simulation && frame.time >= state.duration - 0.05;
   $('message').textContent = frame.finished

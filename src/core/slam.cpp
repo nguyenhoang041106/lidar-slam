@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
+#include <queue>
 
 namespace slam {
 namespace {
@@ -50,6 +52,7 @@ SlamOptions SlamOptions::forRecordings() {
   options.loopSearchesPerScan = 2;
   // People walk past and doors move, so more beams may disagree with the old map.
   options.maxContradiction = 0.25;
+  options.loopSearch.linearWindow = 12.0;
   return options;
 }
 
@@ -120,7 +123,7 @@ bool Slam::addScan(const Scan& scan, const MotionHint& hint) {
     const int found = static_cast<int>(loops_.size()) - loopsAtLastOptimize_;
     const bool due = static_cast<int>(nodes_.size()) - nodesAtLastOptimize_ >=
                      options_.optimizeEveryNodes;
-    if (found > 0 && (due || loops_.back().shift > 0.5)) optimize();
+    if (found > 0 && (due || loops_.back().shift > options_.farShift)) optimize();
   }
   return isNode;
 }
@@ -168,12 +171,19 @@ void Slam::addNode(const Scan& scan) {
     edge.to = index;
     edge.measured = nodes_[index - 1].local.between(pose_);
     Information match{};
-    if (options_.scanMatching)
-      match = matchInformation(reference.grid, nodes_[index].points,
-                               reference.local.between(pose_));
+    double doubt = 1.0;
+    if (options_.scanMatching) {
+      const Pose2 pose = reference.local.between(pose_);
+      match = matchInformation(reference.grid, nodes_[index].points, pose);
+      // A scan that contradicts the map may have slipped, or the scanner may be tilted, so
+      // give the step some slack. The back end can then put an error where it probably
+      // arose, instead of bending the whole way.
+      if (contradiction(reference.grid, nodes_[index].points, pose) > options_.doubtfulStep)
+        doubt = options_.doubt;
+    }
     edge.information =
         blurred(match, hintedTranslation_ ? options_.hintSigma : options_.coastingSigma,
-                options_.stepSigmaTranslation, options_.stepSigmaRotation);
+                doubt * options_.stepSigmaTranslation, doubt * options_.stepSigmaRotation);
     stepEdges_.push_back(edge);
   }
 
@@ -189,15 +199,19 @@ void Slam::finishSubmap(int index) {
     queueSearch(index, n);
 }
 
+// Neighbours in time are tied together already.
+bool Slam::tiedInTime(const Submap& submap, int node) const {
+  const int margin = options_.nodesPerSubmap / 2;
+  return node > submap.firstNode - margin && node < submap.lastNode + margin;
+}
+
 void Slam::queueSearch(int submap, int node) {
   if (!options_.loopClosure) return;
-  // Neighbours in time are tied together already.
   const Submap& s = submaps_[submap];
-  const int margin = options_.nodesPerSubmap / 2;
-  if (node > s.firstNode - margin && node < s.lastNode + margin) return;
+  if (tiedInTime(s, node)) return;
   const Vec2 middle = nodes_[s.anchor()].global.translation();
   if ((nodes_[node].global.translation() - middle).norm() > options_.maxLoopDistance) return;
-  pending_.push_back({submap, node});
+  pending_.push_back({submap, node, false, false});
 }
 
 const LoopMatcher& Slam::matcherFor(int submap) {
@@ -213,22 +227,76 @@ const LoopMatcher& Slam::matcherFor(int submap) {
   return *matchers_.front().second;
 }
 
+double Slam::pathBetween(int submap, int node) {
+  if (reach_.size() < submaps_.size()) reach_.resize(submaps_.size());
+  Reach& reach = reach_[submap];
+  const auto step = [&](int n) {
+    return static_cast<float>(nodes_[n].travelled - nodes_[n - 1].travelled);
+  };
+  const int count = static_cast<int>(nodes_.size());
+  // Loops found since the last optimisation have not moved the nodes yet.
+  const std::size_t usable = static_cast<std::size_t>(loopsAtLastOptimize_);
+  if (reach.metres.empty() || reach.loops != usable) {
+    // Dijkstra over the track (n to n+1) and the loops, which count as no distance.
+    std::vector<std::vector<int>> across(count);
+    for (std::size_t k = 0; k < usable; ++k) {
+      if (loops_[k].outlier) continue;
+      across[loopEdges_[k].from].push_back(loopEdges_[k].to);
+      across[loopEdges_[k].to].push_back(loopEdges_[k].from);
+    }
+    reach.loops = usable;
+    reach.metres.assign(count, std::numeric_limits<float>::max());
+    using Entry = std::pair<float, int>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    const auto visit = [&](int n, float metres) {
+      if (metres >= reach.metres[n]) return;
+      reach.metres[n] = metres;
+      queue.push({metres, n});
+    };
+    visit(submaps_[submap].anchor(), 0.0f);
+    while (!queue.empty()) {
+      const auto [metres, n] = queue.top();
+      queue.pop();
+      if (metres > reach.metres[n]) continue;
+      if (n > 0) visit(n - 1, metres + step(n));
+      if (n + 1 < count) visit(n + 1, metres + step(n + 1));
+      for (int other : across[n]) visit(other, metres);
+    }
+  }
+  for (int n = static_cast<int>(reach.metres.size()); n < count; ++n)
+    reach.metres.push_back(reach.metres.back() + step(n));
+  return reach.metres[node];
+}
+
 void Slam::runSearch() {
   const auto start = std::chrono::steady_clock::now();
   const Search search = pending_.front();
   pending_.pop_front();
+  if (linked_.contains({search.submap, search.node})) return;
   const Submap& submap = submaps_[search.submap];
   const Node& node = nodes_[search.node];
   const Pose2 guess = submap.global.between(node.global);
 
-  // The search has to cover the drift since the last loop. Right after one, a small
-  // window will do, which is many times faster.
-  const int later = std::max(search.node, submap.anchor());
-  const double open = std::max(0.0, nodes_[later].travelled - closedUpTo_);
+  // The search has to cover the drift between the two places, which grows with the
+  // length of track that ties them together. A loop close by makes that short, and
+  // then a small window will do, which is many times faster.
+  const double open = pathBetween(search.submap, search.node);
   LoopSearchOptions window = options_.loopSearch;
-  window.linearWindow = std::min(window.linearWindow, 2.0 + options_.driftPerMetre * open);
-  window.angularWindow =
-      std::min(window.angularWindow, 0.1 + options_.turnDriftPerMetre * open);
+  if (!search.wide) {
+    window.linearWindow =
+        std::min(window.linearWindow, 2.0 + options_.driftPerMetre * open);
+    window.angularWindow =
+        std::min(window.angularWindow, 0.1 + options_.turnDriftPerMetre * open);
+    // Large windows are slow, so they are for one node in three. If one of them finds a
+    // loop, a small window will do for the others, which come back later.
+    const bool chosen = (search.node / options_.loopEveryNthNode) % 3 == 0;
+    if (window.linearWindow > options_.largeWindow && !chosen) {
+      if (!search.deferred) pending_.push_back({search.submap, search.node, false, true});
+      return;
+    }
+  } else {
+    window.angularWindow = std::min(window.angularWindow, 0.25);
+  }
 
   ++stats_.loopSearches;
   ++searchesSinceOptimize_;
@@ -239,25 +307,67 @@ void Slam::runSearch() {
     fine.translationWeight = fine.rotationWeight = 0.5;
     const ScanMatch match = matchScan(submap.grid, node.points, found->pose, fine);
     const double shift = (match.pose.translation() - guess.translation()).norm();
-    const double limit =
-        shift > options_.farShift ? options_.maxContradictionFar : options_.maxContradiction;
-    if (match.score >= options_.loopRefinedScore &&
-        contradiction(submap.grid, node.points, match.pose) <= limit) {
-      // Where the match leaves a direction open, allow two metres.
-      PoseEdge edge;
-      edge.from = submap.anchor();
-      edge.to = search.node;
-      edge.measured = nodes_[edge.from].local.between(submap.local * match.pose);
-      edge.information = blurred(matchInformation(submap.grid, node.points, match.pose), 2.0,
-                                 options_.loopSigmaTranslation, options_.loopSigmaRotation);
-      edge.robustScale = options_.loopRobustScale;
-      loopEdges_.push_back(edge);
-      closedUpTo_ = std::max(closedUpTo_, nodes_[later].travelled);
-      loops_.push_back(
-          {search.submap, search.node, match.pose, match.score, shift, false});
+    if (match.score >= options_.loopRefinedScore) {
+      const LoopEdge loop{search.submap, search.node, match.pose, match.score, shift, false};
+      const double against = contradiction(submap.grid, node.points, match.pose);
+      if (against <= (shift > options_.farShift ? options_.maxContradictionFar
+                                                : options_.maxContradiction))
+        addLoop(loop);
+      else if (std::vector<LoopEdge> backers;
+               against <= options_.maxContradiction && backedByNeighbours(loop, backers)) {
+        for (const LoopEdge& backer : backers) addLoop(backer);
+        addLoop(loop);
+      }
     }
   }
   stats_.loopSeconds += secondsSince(start);
+}
+
+void Slam::addLoop(const LoopEdge& loop) {
+  if (!linked_.insert({loop.submap, loop.node}).second) return;
+  const Submap& submap = submaps_[loop.submap];
+  PoseEdge edge;
+  edge.from = submap.anchor();
+  edge.to = loop.node;
+  edge.measured = nodes_[edge.from].local.between(submap.local * loop.measured);
+  // Where the match leaves a direction open, allow two metres.
+  edge.information =
+      blurred(matchInformation(submap.grid, nodes_[loop.node].points, loop.measured), 2.0,
+              options_.loopSigmaTranslation, options_.loopSigmaRotation);
+  edge.robustScale = options_.loopRobustScale;
+  loopEdges_.push_back(edge);
+  loops_.push_back(loop);
+}
+
+bool Slam::backedByNeighbours(const LoopEdge& loop, std::vector<LoopEdge>& backers) const {
+  const Submap& submap = submaps_[loop.submap];
+  // The move the loop asks for, applied to scans taken shortly before and after.
+  const Pose2 move = submap.global * loop.measured * nodes_[loop.node].global.inverse();
+  double first = nodes_[loop.node].travelled, last = first;
+  int against = 0;
+  for (int k = -options_.neighbours; k <= options_.neighbours; ++k) {
+    const int n = loop.node + 2 * k * options_.loopEveryNthNode;
+    if (k == 0 || n < 0 || n >= static_cast<int>(nodes_.size())) continue;
+    const Pose2 believed = submap.global.between(nodes_[n].global);
+    const Pose2 expected = submap.global.between(move * nodes_[n].global);
+    ScanMatchOptions fine = options_.matching;
+    fine.translationWeight = fine.rotationWeight = 0.5;
+    const ScanMatch match = matchScan(submap.grid, nodes_[n].points, expected, fine);
+    const double off = (match.pose.translation() - expected.translation()).norm();
+    const double share = contradiction(submap.grid, nodes_[n].points, match.pose);
+    if (share > options_.suspectContradiction) {
+      ++against;
+    } else if (match.score >= options_.loopRefinedScore && share <= options_.maxContradiction &&
+               off < 0.5) {
+      const double shift = (match.pose.translation() - believed.translation()).norm();
+      backers.push_back({loop.submap, n, match.pose, match.score, shift, false});
+      first = std::min(first, nodes_[n].travelled);
+      last = std::max(last, nodes_[n].travelled);
+    }
+  }
+  const int inFavour = static_cast<int>(backers.size());
+  return inFavour >= options_.minBackers && last - first >= options_.backerSpread &&
+         against * options_.backersPerOpponent <= inFavour;
 }
 
 void Slam::optimize() {
@@ -312,12 +422,40 @@ bool Slam::finishSome(int searches) {
   if (nodes_.empty()) return true;
   for (int s : active_) finishSubmap(s);
   active_.clear();
-  for (int k = 0; k < searches && !pending_.empty(); ++k) runSearch();
+  bool moved = false;
+  for (int k = 0; k < searches && !pending_.empty() && !moved; ++k) {
+    const std::size_t before = loops_.size();
+    runSearch();
+    moved = loops_.size() > before && loops_.back().shift > options_.farShift;
+  }
   const bool done = pending_.empty();
   const bool due = searchesSinceOptimize_ >= 200 &&
                    static_cast<int>(loops_.size()) > loopsAtLastOptimize_;
-  if (!loops_.empty() && (done || due)) optimize();
-  return done;
+  if (!loops_.empty() && (done || due || moved)) optimize();
+  return done && !queueSuspects();
+}
+
+bool Slam::queueSuspects() {
+  // A place that was put down in the wrong spot by more than the search window looks
+  // like any other gap between loops. Its scans give it away: they see through walls of
+  // the submap that is there already.
+  if (!options_.loopClosure || reviews_ >= options_.maxReviews) return false;
+  if (reviews_ > 0 && static_cast<int>(loops_.size()) == loopsAtLastReview_) return false;
+  ++reviews_;
+  loopsAtLastReview_ = static_cast<int>(loops_.size());
+  for (int s = 0; s < static_cast<int>(submaps_.size()); ++s) {
+    const Submap& submap = submaps_[s];
+    const Vec2 middle = nodes_[submap.anchor()].global.translation();
+    for (int n = 0; n < static_cast<int>(nodes_.size()); n += 3 * options_.loopEveryNthNode) {
+      if (tiedInTime(submap, n) || linked_.contains({s, n})) continue;
+      if ((nodes_[n].global.translation() - middle).norm() > options_.maxLoopDistance) continue;
+      const Pose2 pose = submap.global.between(nodes_[n].global);
+      if (scanScore(submap.grid, nodes_[n].points, pose) < options_.suspectScore &&
+          contradiction(submap.grid, nodes_[n].points, pose) > options_.suspectContradiction)
+        pending_.push_back({s, n, true, false});
+    }
+  }
+  return !pending_.empty();
 }
 
 OccupancyGrid Slam::renderMap(double resolution) const {

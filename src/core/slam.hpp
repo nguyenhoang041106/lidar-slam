@@ -14,6 +14,8 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "core/loop_matcher.hpp"
@@ -31,7 +33,7 @@ struct SlamOptions {
   GridOptions grid;
 
   // Front end.
-  ScanMatchOptions matching;
+  ScanMatchOptions matching{.turnWindow = 0.075};
   int matchPoints = 150;
   double matchCell = 0.5;
   double matchRange = 30.0;
@@ -46,7 +48,8 @@ struct SlamOptions {
   // Back end.
   LoopSearchOptions loopSearch;
   int loopPoints = 180;
-  double driftPerMetre = 0.05, turnDriftPerMetre = 0.004;  // widens the search over time
+  double driftPerMetre = 0.05, turnDriftPerMetre = 0.004;  // widens the search
+  double largeWindow = 4.0;        // metres
   double maxLoopDistance = 15.0;  // between a node and the middle of a submap
   int loopEveryNthNode = 3;
   int loopSearchesPerScan = 1;    // spreads the work out over time
@@ -56,11 +59,25 @@ struct SlamOptions {
   double maxContradiction = 0.08;
   double maxContradictionFar = 0.08;
   double farShift = 0.5;  // metres
+  // Between those two limits, scans taken shortly before and after decide: moved in the
+  // same way, most of them have to fit as well. One room can look like another, but the
+  // way in and out of it seldom does.
+  int neighbours = 8;  // asked on each side
+  int minBackers = 4, backersPerOpponent = 3;
+  double backerSpread = 6.0;  // metres of track
+  // At the end of a run, scans that contradict an older map of the same place by more
+  // than this share are searched for once more, in the largest window. Each round can
+  // bring other places close enough to be found in the next.
+  double suspectContradiction = 0.35, suspectScore = 0.45;
+  int maxReviews = 4;
   int optimizeEveryNodes = 15;
 
   // Standard deviations, in metres and radians. The step values say how far the
   // front end may drift from one node to the next, even when the scan fits well.
   double stepSigmaTranslation = 0.01, stepSigmaRotation = 0.0015;
+  // A step whose scan contradicts the map this much is trusted this many times less.
+  double doubtfulStep = 0.40;
+  double doubt = 10.0;
   double loopSigmaTranslation = 0.05, loopSigmaRotation = 0.01;
   double loopRobustScale = 3.0;
   // Trust in the motion guess per step, where the scan leaves the pose open.
@@ -147,14 +164,21 @@ class Slam {
  private:
   struct Search {
     int submap, node;
+    bool wide = false;      // use the largest window
+    bool deferred = false;  // came back once already
   };
 
   Pose2 correction() const;  // local to global, for the present
   void addNode(const Scan& scan);
+  void addLoop(const LoopEdge& loop);
+  bool backedByNeighbours(const LoopEdge& loop, std::vector<LoopEdge>& backers) const;
   void finishSubmap(int index);
   void queueSearch(int submap, int node);
   void runSearch();
   const LoopMatcher& matcherFor(int submap);
+  double pathBetween(int submap, int node);
+  bool queueSuspects();
+  bool tiedInTime(const Submap& submap, int node) const;
   void optimize();
   void placeSubmaps();
 
@@ -172,7 +196,16 @@ class Slam {
   std::vector<LoopEdge> loops_;
   std::deque<Search> pending_;
   std::deque<std::pair<int, std::unique_ptr<LoopMatcher>>> matchers_;  // recently used
-  double closedUpTo_ = 0.0;  // distance travelled at the latest point tied in by a loop
+  // For each submap, the length of the shortest path of measurements from its anchor to
+  // every node, along the track and through loops. Filled when needed.
+  struct Reach {
+    std::size_t loops = 0;
+    std::vector<float> metres;
+  };
+  std::vector<Reach> reach_;
+  std::set<std::pair<int, int>> linked_;  // submap and node of every loop
+  int loopsAtLastReview_ = 0;
+  int reviews_ = 0;  // rounds of queueSuspects() so far
   int loopsAtLastOptimize_ = 0;
   int nodesAtLastOptimize_ = 0;
   int searchesSinceOptimize_ = 0;

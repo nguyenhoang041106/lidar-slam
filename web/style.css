@@ -43,7 +43,8 @@ button, select {
   padding: 6px 12px;
 }
 button { cursor: pointer; }
-button:hover { background: #303030; }
+button:hover:enabled { background: #303030; }
+button:disabled { opacity: 0.45; cursor: default; }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible {
   outline: 2px solid var(--corrected);
   outline-offset: 2px;

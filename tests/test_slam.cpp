@@ -127,6 +127,42 @@ TEST(false_matches_in_the_warehouse_are_recognised) {
   CHECK(trajectoryError(globalPoses(sim.slam()), truth) < 0.15);
 }
 
+TEST(turn_search_catches_headings_the_fine_step_misses) {
+  Simulation sim = explore("office", 1, 60);
+  const Submap& submap = sim.slam().submaps().front();
+  ScanMatchOptions fine, searching;
+  searching.turnWindow = 0.075;
+  int count = 0, missedFine = 0, missedSearching = 0;
+  for (int n = submap.firstNode; n <= submap.lastNode; ++n)
+    for (double turn : {-0.06, 0.06}) {
+      const Node& node = sim.slam().nodes()[n];
+      const Pose2 truth = submap.local.between(node.local);
+      const Pose2 guess = truth * Pose2{0.0, 0.0, turn};
+      auto misses = [&](const ScanMatchOptions& options) {
+        const Pose2 found = matchScan(submap.grid, node.points, guess, options).pose;
+        return std::abs(truth.between(found).theta) > 0.015;
+      };
+      ++count;
+      missedFine += misses(fine);
+      missedSearching += misses(searching);
+    }
+  CHECK(count > 100);
+  CHECK(missedFine > 10);
+  CHECK(missedSearching <= 2);
+}
+
+TEST(very_poor_wheels_do_not_bend_the_map) {
+  SimulationOptions options;
+  options.world = "warehouse";
+  options.seed = 2;
+  options.robot.wheelError = 3.0;
+  Simulation sim(options);
+  while (sim.time() < 600 && !sim.navigator().explored()) sim.step();
+  sim.slam().finish();
+  CHECK(sim.navigator().explored());
+  CHECK(trajectoryError(globalPoses(sim.slam()), sim.nodeTruth()) < 0.1);
+}
+
 TEST(switches_turn_parts_off) {
   Simulation wheels = explore("corridors", 2, 60, false, false);
   CHECK_NEAR(trajectoryError(globalPoses(wheels.slam()), wheels.nodeOdometry()), 0.0, 1e-9);

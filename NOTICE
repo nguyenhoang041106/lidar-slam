@@ -1,0 +1,18 @@
+LiDAR SLAM from scratch
+Copyright (c) 2026 Nguyễn Hoàng. MIT licence, see LICENSE.
+
+This repository includes data from another project, under its own licence:
+
+  web/data/museum-walk.scans, and the images in docs/images that show the museum
+  (museum.png, round-hall.png, recording.gif), are made from recordings of the
+  Deutsches Museum in Munich, published with Cartographer:
+
+    Copyright 2016 The Cartographer Authors
+    Licensed under the Apache License, Version 2.0
+    https://google-cartographer-ros.readthedocs.io/en/latest/data.html
+
+  Changes: the laser points were moved onto a level plane with the help of the
+  recorded motion sensor, points far above or below the laser were dropped, and the
+  walk in web/data was thinned out. tools/bag_to_scans.py shows exactly how.
+
+  The licence text is in licenses/Apache-2.0.txt.

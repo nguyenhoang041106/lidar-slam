@@ -1,0 +1,30 @@
+cartographer_paper_deutsches_museum.scans: 35178 scans over 1913 s, 2243 m walked
+  9692 nodes, 162 submaps, 953 loops (7 outliers)
+  104.2 s of computing: matching 12.6, loops 73.1, optimising 5.7
+  137 places checked with unused scans, distance between visits (median, 90%):
+    without loop closure 1.495 m, 3.482 m; with it 0.014 m, 0.032 m
+  1877 of 6825 late scans contradict an earlier map of the same place
+cartographer_paper_deutsches_museum.scans: 35178 scans over 1913 s, 2241 m walked
+  9692 nodes, 162 submaps, 0 loops (0 outliers)
+  28.6 s of computing: matching 15.4, loops 0.0, optimising 0.0
+  122 places checked with unused scans, distance between visits (median, 90%):
+    without loop closure 1.074 m, 1.808 m; with it 1.074 m, 1.808 m
+  4688 of 6497 late scans contradict an earlier map of the same place
+b0-2014-07-11-10-58-16.scans: 2760 scans over 150 s, 178 m walked
+  767 nodes, 13 submaps, 126 loops (3 outliers)
+  2.2 s of computing: matching 0.8, loops 0.7, optimising 0.0
+  41 places checked with unused scans, distance between visits (median, 90%):
+    without loop closure 1.161 m, 1.685 m; with it 0.011 m, 0.057 m
+  36 of 298 late scans contradict an earlier map of the same place
+b0-2014-07-21-12-42-53.scans: 4418 scans over 244 s, 250 m walked
+  1093 nodes, 19 submaps, 354 loops (1 outliers)
+  5.0 s of computing: matching 1.2, loops 2.6, optimising 0.2
+  88 places checked with unused scans, distance between visits (median, 90%):
+    without loop closure 0.832 m, 1.851 m; with it 0.009 m, 0.016 m
+  98 of 701 late scans contradict an earlier map of the same place
+b2-2014-12-12-14-41-29.scans: 3230 scans over 168 s, 220 m walked
+  909 nodes, 16 submaps, 0 loops (0 outliers)
+  6.2 s of computing: matching 0.9, loops 4.3, optimising 0.0
+  5 places checked with unused scans, distance between visits (median, 90%):
+    without loop closure 1.978 m, 1.982 m; with it 1.978 m, 1.982 m
+  183 of 190 late scans contradict an earlier map of the same place

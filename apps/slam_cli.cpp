@@ -33,11 +33,10 @@ using Arguments = std::map<std::string, std::string>;
 
 Arguments parse(int argc, char** argv, int from) {
   Arguments out;
-  for (int k = from; k < argc; ++k) {
+  for (int k = from; k < argc; k += 2) {
     if (std::strncmp(argv[k], "--", 2) != 0 || k + 1 >= argc)
       throw std::invalid_argument(std::string("unexpected argument: ") + argv[k]);
     out[argv[k] + 2] = argv[k + 1];
-    ++k;
   }
   return out;
 }
@@ -134,6 +133,14 @@ int runRecording(const std::string& path, const Arguments& a) {
               "    without loop closure %.3f m, %.3f m; with it %.3f m, %.3f m\n",
               global.size(), percentile(local, 0.5), percentile(local, 0.9),
               percentile(global, 0.5), percentile(global, 0.9));
+  const auto conflicts = checkConflicts(slam);
+  const auto bad = std::count_if(conflicts.begin(), conflicts.end(),
+                                 [](const Conflict& c) { return c.share > 0.35; });
+  std::printf("  %zd of %zu late scans contradict an earlier map of the same place\n", bad,
+              conflicts.size());
+  if (a.count("conflicts"))
+    for (const Conflict& c : conflicts)
+      std::printf("%d %d %.3f\n", c.submap, c.node, c.share);
   if (a.count("out")) {
     Image image = Image::fromGrid(slam.renderMap());
     image.trace(estimate, {42, 120, 214});
