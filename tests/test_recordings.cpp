@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -68,8 +67,7 @@ TEST(damaged_scan_logs_are_rejected) {
 
 TEST(rooms_that_look_alike_are_told_apart) {
   // Several offices look alike, and with poor wheels the map alone cannot tell which one
-  // the robot is in. The settings are those for recordings. The simulator knows the truth,
-  // so it also tells whether the revisit check, all there is for recordings, can be trusted.
+  // the robot is in. The settings are those for recordings.
   SimulationOptions options;
   options.world = "office";
   options.seed = 4;
@@ -110,10 +108,4 @@ TEST(rooms_that_look_alike_are_told_apart) {
     for (const LoopEdge& loop : run->loops())
       CHECK(pairs.insert({loop.submap, loop.node}).second);
   }
-
-  std::vector<double> distances;
-  for (const RevisitCheck& c : checkRevisits(slam)) distances.push_back(c.errorGlobal);
-  std::sort(distances.begin(), distances.end());
-  CHECK(distances.size() > 20);
-  CHECK(!distances.empty() && distances[distances.size() / 2] < 0.05);
 }

@@ -79,7 +79,7 @@ All output is in [`results/`](results).
 
 ## Try it
 
-You need CMake 3.20 and a C++20 compiler (GCC 13 and Clang 18 were used).
+You need CMake 3.20 and a C++20 compiler (GCC 13 to 15 and Clang 18 were used).
 
 ```sh
 cmake -B build

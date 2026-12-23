@@ -1,6 +1,7 @@
 #include <algorithm>
 
 #include "check.hpp"
+#include "core/consistency.hpp"
 #include "io/image.hpp"
 #include "sim/simulation.hpp"
 
@@ -92,6 +93,13 @@ TEST(robot_looks_into_every_room_of_the_office) {
   CHECK(sim.navigator().explored());
   CHECK(floorSeen(sim) > 0.995);
   CHECK(trajectoryError(globalPoses(sim.slam()), sim.nodeTruth()) < 0.15);
+
+  // Recordings have only the revisit check to go by. Here the truth is known, and agrees.
+  std::vector<double> distances;
+  for (const RevisitCheck& c : checkRevisits(sim.slam())) distances.push_back(c.errorGlobal);
+  std::sort(distances.begin(), distances.end());
+  CHECK(distances.size() > 20);
+  CHECK(!distances.empty() && distances[distances.size() / 2] < 0.03);
 }
 
 TEST(robot_finds_doorways_it_only_saw_from_the_side) {

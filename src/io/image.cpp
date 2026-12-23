@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <string>
 #include <stdexcept>
 
 namespace slam {
@@ -27,14 +28,16 @@ void put32(std::vector<std::uint8_t>& out, std::uint32_t v) {
   for (int shift : {24, 16, 8, 0}) out.push_back(static_cast<std::uint8_t>(v >> shift));
 }
 
+void write32(std::ofstream& file, std::uint32_t v) {
+  for (int shift : {24, 16, 8, 0}) file.put(static_cast<char>(v >> shift));
+}
+
 void putChunk(std::ofstream& file, const char* type, const std::vector<std::uint8_t>& data) {
-  std::vector<std::uint8_t> chunk;
-  put32(chunk, static_cast<std::uint32_t>(data.size()));
-  chunk.insert(chunk.end(), type, type + 4);
-  chunk.insert(chunk.end(), data.begin(), data.end());
-  put32(chunk, crc32(chunk.data() + 4, chunk.size() - 4));
-  file.write(reinterpret_cast<const char*>(chunk.data()),
-             static_cast<std::streamsize>(chunk.size()));
+  std::string chunk(type, 4);
+  chunk.append(data.begin(), data.end());
+  write32(file, static_cast<std::uint32_t>(data.size()));
+  file.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+  write32(file, crc32(reinterpret_cast<const std::uint8_t*>(chunk.data()), chunk.size()));
 }
 
 }  // namespace
