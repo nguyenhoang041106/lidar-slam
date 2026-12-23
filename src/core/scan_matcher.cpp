@@ -1,6 +1,6 @@
 #include "core/scan_matcher.hpp"
 
-#include <array>
+#include <algorithm>
 
 namespace slam {
 namespace {
@@ -94,6 +94,52 @@ ScanMatch matchScan(const OccupancyGrid& grid, const PointCloud& points, const P
   }
   out.score = scanScore(grid, points, out.pose);
   return out;
+}
+
+std::array<double, 9> matchInformation(const OccupancyGrid& grid, const PointCloud& points,
+                                       const Pose2& pose) {
+  // Typical spread of the occupancy under a well-matched point.
+  constexpr double kResidualSigma = 0.3;
+  std::array<double, 9> out{};
+  const double c = std::cos(pose.theta), s = std::sin(pose.theta);
+  for (const Vec2& p : points) {
+    const auto m = grid.interpolate(pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y);
+    const double gx = c * m.dx + s * m.dy, gy = -s * m.dx + c * m.dy;
+    const std::array<double, 3> j{gx, gy, gy * p.x - gx * p.y};
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 3; ++k) out[r * 3 + k] += j[r] * j[k];
+  }
+  for (double& v : out) v /= kResidualSigma * kResidualSigma;
+  return out;
+}
+
+double contradiction(const OccupancyGrid& grid, const PointCloud& points, const Pose2& pose) {
+  if (points.empty()) return 0.0;
+  constexpr double kStopShort = 0.25;  // metres before the end, where walls are expected
+  constexpr int kNear = 2;             // cells
+  const double step = grid.resolution();
+  const Vec2 from = pose.translation();
+  int bad = 0;
+  for (const Vec2& p : points) {
+    const Vec2 to = pose * p;
+    const double length = (to - from).norm();
+    const Vec2 along = (to - from) * (step / std::max(length, 1e-9));
+    const int steps = static_cast<int>((length - kStopShort) / step);
+    bool crosses = false;
+    Vec2 at = from;
+    for (int k = 0; k < steps && !crosses; ++k, at = at + along)
+      crosses = grid.probability(grid.cellIndex(at.x), grid.cellIndex(at.y)) > 0.6;
+
+    const int cx = grid.cellIndex(to.x), cy = grid.cellIndex(to.y);
+    bool wall = false, seen = false;
+    for (int dy = -kNear; dy <= kNear; ++dy)
+      for (int dx = -kNear; dx <= kNear; ++dx) {
+        seen |= grid.known(cx + dx, cy + dy);
+        wall |= grid.probability(cx + dx, cy + dy) > 0.5;
+      }
+    if (crosses || (seen && !wall)) ++bad;
+  }
+  return static_cast<double>(bad) / points.size();
 }
 
 double scanScore(const OccupancyGrid& grid, const PointCloud& points, const Pose2& pose) {

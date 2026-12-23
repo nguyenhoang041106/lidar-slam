@@ -1,0 +1,126 @@
+// Command line front end. Run without arguments for help.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+#include "core/slam.hpp"
+#include "io/g2o.hpp"
+#include "io/image.hpp"
+#include "sim/simulation.hpp"
+
+using namespace slam;
+
+namespace {
+
+const char* kHelp =
+    "slam sim [--world office|warehouse|corridors] [--seed N] [--wheel-error X]\n"
+    "         [--minutes M] [--mode full|no-loops|wheels] [--out PREFIX]\n"
+    "    Lets a simulated robot explore a building and map it.\n"
+    "slam graph IN.g2o [OUT.g2o]\n"
+    "    Optimises a pose graph from no starting guess.\n";
+
+using Arguments = std::map<std::string, std::string>;
+
+Arguments parse(int argc, char** argv, int from) {
+  Arguments out;
+  for (int k = from; k < argc; ++k) {
+    if (std::strncmp(argv[k], "--", 2) != 0 || k + 1 >= argc)
+      throw std::invalid_argument(std::string("unexpected argument: ") + argv[k]);
+    out[argv[k] + 2] = argv[k + 1];
+    ++k;
+  }
+  return out;
+}
+
+std::string get(const Arguments& a, const std::string& key, const std::string& fallback) {
+  const auto it = a.find(key);
+  return it == a.end() ? fallback : it->second;
+}
+
+double seconds(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+void setMode(SlamOptions& options, const std::string& mode) {
+  if (mode != "full" && mode != "no-loops" && mode != "wheels")
+    throw std::invalid_argument("unknown mode: " + mode);
+  options.loopClosure = mode == "full";
+  options.scanMatching = mode != "wheels";
+}
+
+int runSimulation(const Arguments& a) {
+  SimulationOptions options;
+  options.world = get(a, "world", "office");
+  options.seed = std::stoull(get(a, "seed", "1"));
+  options.robot.wheelError = std::stod(get(a, "wheel-error", "1"));
+  setMode(options.slam, get(a, "mode", "full"));
+  const double limit = 60.0 * std::stod(get(a, "minutes", "30"));
+
+  const auto start = std::chrono::steady_clock::now();
+  Simulation sim(options);
+  while (sim.time() < limit && !sim.navigator().explored()) sim.step();
+  const double driving = seconds(start);
+  sim.slam().finish();
+
+  const auto estimate = globalPoses(sim.slam());
+  int outliers = 0;
+  for (const auto& loop : sim.slam().loops()) outliers += loop.outlier;
+  const SlamStats& stats = sim.slam().stats();
+  std::printf("%s seed %s: %s after %.0f s and %.0f m\n", options.world.c_str(),
+              get(a, "seed", "1").c_str(),
+              sim.navigator().explored() ? "explored" : "NOT fully explored", sim.time(),
+              sim.distance());
+  std::printf("  position error (RMS): wheels %.3f m, SLAM %.3f m\n",
+              trajectoryError(sim.nodeOdometry(), sim.nodeTruth()),
+              trajectoryError(estimate, sim.nodeTruth()));
+  std::printf("  %zu nodes, %zu submaps, %zu loops (%d outliers), %d optimisations\n",
+              sim.slam().nodes().size(), sim.slam().submaps().size(), sim.slam().loops().size(),
+              outliers, stats.optimizations);
+  std::printf("  %.1f s of computing: matching %.1f, loops %.1f, optimising %.1f\n", driving,
+              stats.matchSeconds, stats.loopSeconds, stats.optimizeSeconds);
+  if (a.count("out")) {
+    Image image = Image::fromGrid(sim.slam().renderMap());
+    image.trace(estimate, {42, 120, 214});
+    image.writePng(a.at("out") + ".png");
+  }
+  return 0;
+}
+
+int runGraph(int argc, char** argv) {
+  std::ifstream in(argv[2]);
+  if (!in) throw std::runtime_error(std::string("cannot read ") + argv[2]);
+  PoseGraph graph;
+  std::string problem;
+  if (!readG2o(in, graph, problem)) throw std::runtime_error(problem);
+  const auto start = std::chrono::steady_clock::now();
+  if (!initializePoses(graph.poses, graph.edges)) throw std::runtime_error("graph is not connected");
+  const OptimizeReport report = optimizePoses(graph.poses, graph.edges);
+  std::printf("%zu poses, %zu edges: error %.6g -> %.6g in %d iterations, %.3f s\n",
+              graph.poses.size(), graph.edges.size(), report.initialCost, report.finalCost,
+              report.iterations, seconds(start));
+  if (argc > 3) {
+    std::ofstream out(argv[3]);
+    writeG2o(out, graph);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    const std::string command = argc > 1 ? argv[1] : "";
+    if (command == "sim") return runSimulation(parse(argc, argv, 2));
+    if (command == "graph" && argc > 2) return runGraph(argc, argv);
+    std::fputs(kHelp, command.empty() || command == "--help" ? stdout : stderr);
+    return command.empty() || command == "--help" ? 0 : 2;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "slam: %s\n", e.what());
+    return 1;
+  }
+}

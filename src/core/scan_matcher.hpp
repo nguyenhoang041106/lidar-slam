@@ -6,6 +6,8 @@
 // answer; loop_matcher.hpp handles larger errors.
 #pragma once
 
+#include <array>
+
 #include "core/geometry.hpp"
 #include "core/occupancy_grid.hpp"
 
@@ -27,6 +29,18 @@ struct ScanMatch {
 
 ScanMatch matchScan(const OccupancyGrid& grid, const PointCloud& points, const Pose2& guess,
                     const ScanMatchOptions& options = {});
+
+// How firmly the map holds the scan in place at a matched pose, as an information
+// matrix over (x, y, theta) in the scan's frame. Down a bare corridor the entry
+// along the corridor is close to zero: the scan would fit just as well a metre on.
+std::array<double, 9> matchInformation(const OccupancyGrid& grid, const PointCloud& points,
+                                       const Pose2& pose);
+
+// Share of the beams that cannot be true if the map is right and the scan was taken
+// at `pose`: beams that pass through a wall, or end where the map shows open floor.
+// A false match in a look-alike place can score well on the walls that do line up,
+// but it has many of these.
+double contradiction(const OccupancyGrid& grid, const PointCloud& points, const Pose2& pose);
 
 // Mean occupancy under the points at a pose.
 double scanScore(const OccupancyGrid& grid, const PointCloud& points, const Pose2& pose);

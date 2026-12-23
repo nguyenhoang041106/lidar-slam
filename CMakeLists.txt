@@ -16,9 +16,12 @@ if(SLAM_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/sim/*.cpp src/io/*.cpp)
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/sim/*.cpp src/nav/*.cpp src/io/*.cpp)
 add_library(slam_core STATIC ${CORE_SOURCES})
 target_include_directories(slam_core PUBLIC src)
+
+add_executable(slam apps/slam_cli.cpp)
+target_link_libraries(slam PRIVATE slam_core)
 
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
