@@ -96,19 +96,6 @@ int runSimulation(const Arguments& a) {
   return 0;
 }
 
-SlamOptions recordingOptions() {
-  // A person carries the scanner and nothing counts their steps, so the guess for
-  // each scan is poorer than on wheels, and the building is larger.
-  SlamOptions options;
-  options.matchPoints = 200;
-  // People walk past and doors move, so more beams may disagree with the old map.
-  options.maxContradiction = 0.25;
-  options.nodesPerSubmap = 120;
-  options.maxLoopDistance = 20.0;
-  options.loopSearchesPerScan = 2;
-  return options;
-}
-
 double percentile(std::vector<double> values, double share) {
   if (values.empty()) return 0.0;
   std::sort(values.begin(), values.end());
@@ -117,7 +104,7 @@ double percentile(std::vector<double> values, double share) {
 
 int runRecording(const std::string& path, const Arguments& a) {
   const auto log = readScanLog(path);
-  SlamOptions options = recordingOptions();
+  SlamOptions options = SlamOptions::forRecordings();
   setMode(options, get(a, "mode", "full"));
   const auto start = std::chrono::steady_clock::now();
   Slam slam(options);

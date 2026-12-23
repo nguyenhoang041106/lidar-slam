@@ -23,6 +23,7 @@ struct World {
   std::string name;
   std::vector<Box> boxes;
   std::vector<Pillar> pillars;
+  std::vector<Vec2> doors;  // middles of the openings, which furniture keeps clear of
   Pose2 start;
 
   // Distance to the first thing hit in a direction, or `maxRange`.

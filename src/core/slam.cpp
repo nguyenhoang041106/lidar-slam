@@ -41,6 +41,18 @@ Information blurred(Information match, double openSigma, double sigmaTranslation
 
 }  // namespace
 
+SlamOptions SlamOptions::forRecordings() {
+  // The guess for each scan is poorer than on wheels, and the building is larger.
+  SlamOptions options;
+  options.matchPoints = 200;
+  options.nodesPerSubmap = 120;
+  options.maxLoopDistance = 20.0;
+  options.loopSearchesPerScan = 2;
+  // People walk past and doors move, so more beams may disagree with the old map.
+  options.maxContradiction = 0.25;
+  return options;
+}
+
 Slam::Slam(const SlamOptions& options) : options_(options) {}
 
 Pose2 Slam::correction() const {
@@ -219,14 +231,18 @@ void Slam::runSearch() {
       std::min(window.angularWindow, 0.1 + options_.turnDriftPerMetre * open);
 
   ++stats_.loopSearches;
+  ++searchesSinceOptimize_;
   const auto found = matcherFor(search.submap).match(node.points, guess, window);
   if (found) {
     stats_.loopEvaluations += found->evaluations;
     ScanMatchOptions fine;
     fine.translationWeight = fine.rotationWeight = 0.5;
     const ScanMatch match = matchScan(submap.grid, node.points, found->pose, fine);
+    const double shift = (match.pose.translation() - guess.translation()).norm();
+    const double limit =
+        shift > options_.farShift ? options_.maxContradictionFar : options_.maxContradiction;
     if (match.score >= options_.loopRefinedScore &&
-        contradiction(submap.grid, node.points, match.pose) <= options_.maxContradiction) {
+        contradiction(submap.grid, node.points, match.pose) <= limit) {
       // Where the match leaves a direction open, allow two metres.
       PoseEdge edge;
       edge.from = submap.anchor();
@@ -237,8 +253,8 @@ void Slam::runSearch() {
       edge.robustScale = options_.loopRobustScale;
       loopEdges_.push_back(edge);
       closedUpTo_ = std::max(closedUpTo_, nodes_[later].travelled);
-      loops_.push_back({search.submap, search.node, match.pose, match.score,
-                        (match.pose.translation() - guess.translation()).norm(), false});
+      loops_.push_back(
+          {search.submap, search.node, match.pose, match.score, shift, false});
     }
   }
   stats_.loopSeconds += secondsSince(start);
@@ -274,6 +290,7 @@ void Slam::optimize() {
   }
   loopsAtLastOptimize_ = static_cast<int>(loops_.size());
   nodesAtLastOptimize_ = static_cast<int>(nodes_.size());
+  searchesSinceOptimize_ = 0;
   ++stats_.optimizations;
   stats_.lastOptimizeSeconds = secondsSince(start);
   stats_.optimizeSeconds += stats_.lastOptimizeSeconds;
@@ -287,14 +304,20 @@ void Slam::placeSubmaps() {
 }
 
 void Slam::finish() {
-  if (nodes_.empty()) return;
+  while (!finishSome(200)) {
+  }
+}
+
+bool Slam::finishSome(int searches) {
+  if (nodes_.empty()) return true;
   for (int s : active_) finishSubmap(s);
   active_.clear();
-  while (!pending_.empty()) {
-    for (int k = 0; k < 200 && !pending_.empty(); ++k) runSearch();
-    if (static_cast<int>(loops_.size()) > loopsAtLastOptimize_) optimize();
-  }
-  if (!loops_.empty()) optimize();
+  for (int k = 0; k < searches && !pending_.empty(); ++k) runSearch();
+  const bool done = pending_.empty();
+  const bool due = searchesSinceOptimize_ >= 200 &&
+                   static_cast<int>(loops_.size()) > loopsAtLastOptimize_;
+  if (!loops_.empty() && (done || due)) optimize();
+  return done;
 }
 
 OccupancyGrid Slam::renderMap(double resolution) const {

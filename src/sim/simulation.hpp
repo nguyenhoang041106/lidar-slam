@@ -35,6 +35,7 @@ class Simulation {
   const Slam& slam() const { return slam_; }
   Slam& slam() { return slam_; }
   const LiveMap& map() const { return map_; }
+  void finishMap() { map_.update(slam_); }  // after the last corrections
   Navigator& navigator() { return navigator_; }
   Robot& robot() { return robot_; }
   const Scan& scan() const { return scan_; }

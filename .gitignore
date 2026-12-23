@@ -1,7 +1,7 @@
 build*/
 site/
 results/tmp/
-data/
+/data/
 __pycache__/
 node_modules/
 *.pyc

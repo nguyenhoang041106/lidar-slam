@@ -21,6 +21,12 @@ Field clearanceField(const OccupancyGrid& map, double limit) {
   f.clearance.assign(static_cast<std::size_t>(f.width) * f.height, static_cast<float>(limit));
   const double res = map.resolution();
   const int reach = static_cast<int>(std::ceil(limit / res));
+  const int side = 2 * reach + 1;
+  std::vector<float> brush(static_cast<std::size_t>(side) * side);
+  for (int dy = -reach; dy <= reach; ++dy)
+    for (int dx = -reach; dx <= reach; ++dx)
+      brush[static_cast<std::size_t>(dy + reach) * side + dx + reach] =
+          static_cast<float>(std::hypot(dx, dy) * res);
   auto occupied = [&](int x, int y) {
     return x >= 0 && y >= 0 && x < f.width && y < f.height &&
            OccupancyGrid::kProbability[map.cells()[static_cast<std::size_t>(y) * f.width + x]] >
@@ -33,13 +39,12 @@ Field clearanceField(const OccupancyGrid& map, double limit) {
       const bool edge = !(occupied(x - 1, y) && occupied(x + 1, y) && occupied(x, y - 1) &&
                           occupied(x, y + 1));
       const int r = edge ? reach : 0;
-      for (int dy = -r; dy <= r; ++dy)
-        for (int dx = -r; dx <= r; ++dx) {
-          const int cx = x + dx, cy = y + dy;
-          if (cx < 0 || cy < 0 || cx >= f.width || cy >= f.height) continue;
-          auto& cell = f.clearance[static_cast<std::size_t>(cy) * f.width + cx];
-          cell = std::min(cell, static_cast<float>(std::hypot(dx, dy) * res));
-        }
+      const int x0 = std::max(0, x - r), x1 = std::min(f.width - 1, x + r);
+      for (int cy = std::max(0, y - r); cy <= std::min(f.height - 1, y + r); ++cy) {
+        float* row = &f.clearance[static_cast<std::size_t>(cy) * f.width];
+        const float* distance = &brush[static_cast<std::size_t>(cy - y + reach) * side];
+        for (int cx = x0; cx <= x1; ++cx) row[cx] = std::min(row[cx], distance[cx - x + reach]);
+      }
     }
   return f;
 }

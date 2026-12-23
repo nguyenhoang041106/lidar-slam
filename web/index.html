@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiDAR SLAM: a robot maps a building it has never seen</title>
+<meta name="description" content="Simultaneous localisation and mapping written from scratch in C++, running in the browser.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>LiDAR SLAM</h1>
+    <p id="intro"></p>
+  </div>
+  <div class="tabs" role="group" aria-label="What to map">
+    <button id="tab-simulation" type="button">Simulated robot</button>
+    <button id="tab-recording" type="button">Real museum walk</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <canvas id="map" aria-label="The map as the robot draws it"></canvas>
+    <p id="message" role="status">Loading the engine</p>
+    <div class="legend" id="legend"></div>
+    <button id="fit" type="button" hidden>Show the whole map</button>
+  </section>
+
+  <aside>
+    <section class="tiles" id="tiles" aria-live="off"></section>
+
+    <section class="panel">
+      <h2 id="chart-title"></h2>
+      <div id="chart"></div>
+      <details>
+        <summary>Show as a table</summary>
+        <div class="scroll"><table id="table"></table></div>
+      </details>
+    </section>
+
+    <section class="panel controls">
+      <div class="row">
+        <button id="run" type="button" class="primary">Pause</button>
+        <button id="restart" type="button">Start over</button>
+        <button id="explore" type="button" hidden>Explore on its own</button>
+      </div>
+      <label class="simulation-only">Building
+        <select id="world">
+          <option value="0">Office floor, 44 by 30 m</option>
+          <option value="1">Warehouse with identical racks</option>
+          <option value="2">Long corridors</option>
+        </select>
+      </label>
+      <label>Speed
+        <select id="speed">
+          <option value="1">Real time</option>
+          <option value="5" selected>5 times</option>
+          <option value="15">15 times</option>
+          <option value="Infinity">As fast as this computer can</option>
+        </select>
+      </label>
+      <label class="simulation-only">Wheel error
+        <span class="slider"><input id="wheel-error" type="range" min="0" max="3" step="0.25" value="1"><output id="wheel-error-value"></output></span>
+      </label>
+      <label class="check simulation-only"><input id="laser" type="checkbox" checked> Correct the position with the laser</label>
+      <label class="check"><input id="loops" type="checkbox" checked> Recognise places seen before</label>
+      <hr>
+      <label class="check simulation-only"><input id="show-building" type="checkbox"> Show the real walls</label>
+      <label class="check"><input id="show-uncorrected" type="checkbox" checked> <span id="show-uncorrected-label"></span></label>
+      <label class="check"><input id="show-loops" type="checkbox" checked> Show recognised places</label>
+      <p class="hint" id="hint"></p>
+    </section>
+  </aside>
+</main>
+<footer>
+  <p>Everything is computed on this page by a C++ engine compiled to WebAssembly. The museum walk is a recording from the Deutsches Museum, published by the Cartographer authors under the Apache 2.0 licence and thinned out here.</p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

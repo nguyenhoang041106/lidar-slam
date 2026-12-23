@@ -20,6 +20,10 @@ struct Gap {
 void wall(World& w, bool alongX, double fixed, double from, double to,
           std::vector<Gap> gaps = {}) {
   std::sort(gaps.begin(), gaps.end(), [](const Gap& a, const Gap& b) { return a.from < b.from; });
+  for (const Gap& gap : gaps) {
+    const double mid = 0.5 * (gap.from + gap.to);
+    w.doors.push_back(alongX ? Vec2{mid, fixed} : Vec2{fixed, mid});
+  }
   gaps.push_back({to, to});
   double at = from;
   for (const Gap& gap : gaps) {
@@ -50,6 +54,10 @@ void furnish(World& w, Rng& rng, double x0, double y0, double x1, double y1, int
             rng.uniform(0.2, 0.45), rng.uniform() < 0.6 ? 0.0 : rng.uniform(0, kPi)};
     const double reach = std::hypot(box.halfX, box.halfY);
     if (w.clearance(box.center) < reach + 0.75) continue;
+    const bool blocksDoor = std::any_of(w.doors.begin(), w.doors.end(), [&](const Vec2& door) {
+      return (door - box.center).norm() < reach + 1.1;
+    });
+    if (blocksDoor) continue;
     w.boxes.push_back(box);
     ++placed;
   }

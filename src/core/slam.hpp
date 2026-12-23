@@ -51,7 +51,11 @@ struct SlamOptions {
   int loopEveryNthNode = 3;
   int loopSearchesPerScan = 1;    // spreads the work out over time
   double loopRefinedScore = 0.6;  // needed after fine matching
-  double maxContradiction = 0.08;  // see contradiction() in scan_matcher.hpp
+  // How much of the scan may disagree with the old map; see contradiction() in
+  // scan_matcher.hpp. A match that wants to move the robot far needs clear evidence.
+  double maxContradiction = 0.08;
+  double maxContradictionFar = 0.08;
+  double farShift = 0.5;  // metres
   int optimizeEveryNodes = 15;
 
   // Standard deviations, in metres and radians. The step values say how far the
@@ -62,6 +66,9 @@ struct SlamOptions {
   // Trust in the motion guess per step, where the scan leaves the pose open.
   double hintSigma = 0.03;      // metres, with a measured translation
   double coastingSigma = 0.3;   // metres, when assuming that the last motion goes on
+
+  // For a scanner carried through a large building with nothing counting the steps.
+  static SlamOptions forRecordings();
 };
 
 // What is known about the motion since the previous scan, from wheels or a gyro.
@@ -115,6 +122,8 @@ class Slam {
 
   // Works off all pending loop searches and optimises until nothing changes.
   void finish();
+  // The same in small portions. Returns true once there is nothing left to do.
+  bool finishSome(int searches);
 
   Pose2 pose() const;       // best global estimate of where the robot is now
   Pose2 localPose() const { return pose_; }
@@ -166,6 +175,7 @@ class Slam {
   double closedUpTo_ = 0.0;  // distance travelled at the latest point tied in by a loop
   int loopsAtLastOptimize_ = 0;
   int nodesAtLastOptimize_ = 0;
+  int searchesSinceOptimize_ = 0;
   SlamStats stats_;
 };
 
