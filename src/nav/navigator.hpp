@@ -21,7 +21,7 @@ struct NavigatorOptions {
   double comfort = 0.7;           // walls closer than this make a path longer
   double cruiseSpeed = 0.9;
   double replanSeconds = 1.0;
-  int minFrontierCells = 6;
+  int minFrontierCells = 3;       // few: seen from the side, a doorway shows only a few
 };
 
 class Navigator {

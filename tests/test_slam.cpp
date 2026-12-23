@@ -90,15 +90,15 @@ TEST(robot_explores_the_corridors_and_maps_them) {
 TEST(robot_looks_into_every_room_of_the_office) {
   Simulation sim = explore("office", 1, 900);
   CHECK(sim.navigator().explored());
-  const Pose2 toStart = sim.world().start.inverse();
-  const OccupancyGrid& map = sim.map().grid();
-  CHECK(sim.world().doors.size() > 10);
-  for (const Vec2& door : sim.world().doors)
-    for (const Vec2& step : {Vec2{0.8, 0}, Vec2{-0.8, 0}, Vec2{0, 0.8}, Vec2{0, -0.8}}) {
-      const Vec2 p = toStart * (door + step);
-      if (sim.world().clearance(door + step) > 0.3)
-        CHECK(map.known(map.cellIndex(p.x), map.cellIndex(p.y)));
-    }
+  CHECK(floorSeen(sim) > 0.995);
+  CHECK(trajectoryError(globalPoses(sim.slam()), sim.nodeTruth()) < 0.15);
+}
+
+TEST(robot_finds_doorways_it_only_saw_from_the_side) {
+  // This run used to end with a corner room missing.
+  Simulation sim = explore("office", 3, 900);
+  CHECK(sim.navigator().explored());
+  CHECK(floorSeen(sim) > 0.995);
   CHECK(trajectoryError(globalPoses(sim.slam()), sim.nodeTruth()) < 0.15);
 }
 

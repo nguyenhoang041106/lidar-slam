@@ -91,7 +91,7 @@ tightened in three rounds, as after a long drift even a true link looks wrong at
 
 The simulated robot chooses its own way. It looks for *frontiers*, where floor it has seen
 borders on the unknown, plans a path to one with Dijkstra's algorithm while keeping away
-from walls, and drives there. When there are none left, the map is complete. It only ever
+from walls, and drives there. When there are none left, it stops. It only ever
 uses its own estimate of where it is. If SLAM fails, the robot really does get lost.
 
 ## Checking without the truth

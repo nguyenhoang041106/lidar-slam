@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORLDS = ("office", "warehouse", "corridors")
-FIELDS = ("world", "seed", "wheel_error", "loops_closed", "metres", "explored", "error_wheels_m",
+FIELDS = ("world", "seed", "wheel_error", "loops_closed", "metres", "explored", "floor_seen_percent", "error_wheels_m",
           "error_slam_m", "loops", "outliers")
 
 
@@ -23,11 +23,12 @@ def run(slam, world, seed, mode, wheel_error):
                "--wheel-error", str(wheel_error)]
     text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     metres = float(re.search(r"and (\d+) m", text)[1])
+    floor = float(re.search(r"([\d.]+) % of the floor", text)[1])
     wheels, slam_error = re.search(r"wheels ([\d.]+) m, SLAM ([\d.]+) m", text).groups()
     loops, outliers = re.search(r"(\d+) loops \((\d+) outliers\)", text).groups()
     return dict(zip(FIELDS, (world, seed, wheel_error, "yes" if mode == "full" else "no", metres,
-                             "no" if "NOT fully" in text else "yes", float(wheels),
-                             float(slam_error), int(loops), int(outliers))))
+                             "no" if "NOT fully" in text else "yes", floor,
+                             float(wheels), float(slam_error), int(loops), int(outliers))))
 
 
 def main():
@@ -64,7 +65,8 @@ def main():
               f"| {median(r['error_wheels_m'] for r in full):.2f} m "
               f"| {slam_cm(front, median)} | {slam_cm(full, median)} | {slam_cm(full, max)} "
               f"| {slam_cm(poor, median)} | {slam_cm(poor, max)} |")
-    print(f"Fully explored: {sum(r['explored'] == 'yes' for r in rows)} of {len(rows)} runs")
+    print(f"Finished exploring: {sum(r['explored'] == 'yes' for r in rows)} of {len(rows)} runs, "
+          f"with at least {min(r['floor_seen_percent'] for r in rows):.1f} % of the floor seen")
 
 
 if __name__ == "__main__":

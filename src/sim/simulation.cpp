@@ -1,5 +1,8 @@
 #include "sim/simulation.hpp"
 
+#include <set>
+#include <utility>
+
 namespace slam {
 
 Simulation::Simulation(const SimulationOptions& options)
@@ -57,6 +60,41 @@ std::vector<Pose2> globalPoses(const Slam& slam) {
   std::vector<Pose2> out;
   for (const Node& node : slam.nodes()) out.push_back(node.global);
   return out;
+}
+
+double floorSeen(const Simulation& sim) {
+  const World& world = sim.world();
+  const OccupancyGrid& map = sim.map().grid();
+  const Pose2 toMap = world.start.inverse();
+  constexpr double kSpacing = 0.25;  // between the places asked about
+  constexpr double kRoom = 0.35;     // what the robot needs around it
+  constexpr int kNear = 3;           // cells: far away the laser leaves single cells out
+
+  auto seen = [&](const Vec2& place) {
+    const Vec2 p = toMap * place;
+    const int x = map.cellIndex(p.x), y = map.cellIndex(p.y);
+    for (int dy = -kNear; dy <= kNear; ++dy)
+      for (int dx = -kNear; dx <= kNear; ++dx)
+        if (map.known(x + dx, y + dy)) return true;
+    return false;
+  };
+
+  // Spread out from the start over everything the robot fits into.
+  std::set<std::pair<int, int>> reached{{0, 0}};
+  std::vector<std::pair<int, int>> open{{0, 0}};
+  std::size_t count = 0;
+  while (!open.empty()) {
+    const auto [i, j] = open.back();
+    open.pop_back();
+    count += seen(world.start.translation() + Vec2{i * kSpacing, j * kSpacing});
+    for (const auto& [di, dj] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+      const std::pair next{i + di, j + dj};
+      const Vec2 place =
+          world.start.translation() + Vec2{next.first * kSpacing, next.second * kSpacing};
+      if (world.clearance(place) >= kRoom && reached.insert(next).second) open.push_back(next);
+    }
+  }
+  return static_cast<double>(count) / static_cast<double>(reached.size());
 }
 
 }  // namespace slam

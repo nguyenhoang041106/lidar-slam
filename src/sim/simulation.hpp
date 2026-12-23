@@ -70,4 +70,8 @@ double trajectoryError(const std::vector<Pose2>& estimate, const std::vector<Pos
 
 std::vector<Pose2> globalPoses(const Slam& slam);
 
+// Share of the floor the robot could reach that its map shows, 0 to 1. The robot's own
+// "explored" only says that it sees nothing left to visit; this compares with the truth.
+double floorSeen(const Simulation& sim);
+
 }  // namespace slam

@@ -68,12 +68,14 @@ without wheels:
 | 3. Looser limit | 3.52 m | 3.08 m | 0.25 m |
 | 4. Asking the neighbours | 0.23 m | 0.16 m | 0.22 m |
 
-(Measured once with a throwaway program that is not in this repository.)
+(Measured once with a throwaway program that is not in this repository, before the change
+under [Rooms the robot missed](#rooms-the-robot-missed) gave the robot longer drives.)
 
 A wrong match is far worse than none. And there is a case that no rule here solves: in the
-warehouse without wheels, the scan matcher slips along the identical racks by itself. One of
-three such runs ends 4.8 m off, with or without these rules. With wheels, even three times
-worse ones, the error there stays in centimetres.
+warehouse without wheels, the scan matcher slips along the identical racks by itself. Eight
+such runs ended 0.2 to 11.6 m off (median 1.5 m), against 0.4 to 11.6 m (median 4.3 m) without
+place recognition. With wheels, even three times worse ones, the error there stays in
+centimetres. (These runs, too, came from a throwaway program.)
 
 ## Steps that deserve less trust
 
@@ -91,6 +93,18 @@ A room that is put down 5 m from its true place looks like a new room. At the en
 the program lays all scans over the older submaps where the map puts them. Those that see
 through walls are searched for again in the largest window, for up to four rounds, as each
 correction can bring other places within reach.
+
+## Rooms the robot missed
+
+The robot heads for places where free floor borders on the unknown, and used to ignore any
+border of fewer than six cells. From the side, a doorway shows only a few cells that the robot
+fits into. So it sometimes declared the building explored with a whole room missing: in office
+runs 3 and 5 it had seen only 93 % of the floor. The first version of the results counted those
+runs as fully explored, because it took the robot's word for it.
+
+A test failed when another compiler rounded differently and sent the robot on another route,
+and that brought it to light. Now three cells are enough, and the evaluation measures how much
+of the floor is on the map.
 
 ## Checking the solver
 

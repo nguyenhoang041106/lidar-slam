@@ -79,6 +79,7 @@ int runSimulation(const Arguments& a) {
               get(a, "seed", "1").c_str(),
               sim.navigator().explored() ? "explored" : "NOT fully explored", sim.time(),
               sim.distance());
+  std::printf("  %.1f %% of the floor it can reach is on the map\n", 100.0 * floorSeen(sim));
   std::printf("  position error (RMS): wheels %.3f m, SLAM %.3f m\n",
               trajectoryError(sim.nodeOdometry(), sim.nodeTruth()),
               trajectoryError(estimate, sim.nodeTruth()));

@@ -35,11 +35,12 @@ track.
 
 | Building | Driven | Wheels alone | Laser, no loops | SLAM | Worst SLAM run | SLAM, wheels three times worse | Worst of those |
 |---|---|---|---|---|---|---|---|
-| office | 351 m | 8.72 m | 9.7 cm | 4.7 cm | 6.6 cm | 3.6 cm | 8.3 cm |
-| warehouse | 200 m | 4.95 m | 10.3 cm | 3.8 cm | 12.0 cm | 2.2 cm | 5.1 cm |
-| corridors | 124 m | 5.73 m | 7.4 cm | 6.7 cm | 13.0 cm | 43.2 cm | 48.3 cm |
+| office | 390 m | 8.64 m | 9.6 cm | 4.8 cm | 5.7 cm | 3.6 cm | 12.8 cm |
+| warehouse | 278 m | 5.64 m | 7.0 cm | 2.7 cm | 9.4 cm | 5.2 cm | 6.0 cm |
+| corridors | 131 m | 6.29 m | 10.6 cm | 9.6 cm | 11.0 cm | 43.2 cm | 50.6 cm |
 
-The robot explored the whole building in all 45 runs behind this table.
+In each of the 45 runs behind this table, the robot stopped by itself once it saw nothing left to
+visit. At least 98.2 % of the floor it could reach was then on the map.
 
 **Recordings**, where nobody knows the true position. When the walk returns to a place, how
 far does the new scan have to move to line up with the old map? Only scans that the program
@@ -62,9 +63,10 @@ All output is in [`results/`](results).
 
 - **Bare corridors.** Between two parallel walls every scan looks the same, so distance
   along the corridor comes from the wheels only. With wheels three times worse the error
-  there grows from 7 to 43 cm.
-- **Identical racks without wheels.** With only the laser and the turning measured, one of
-  three warehouse runs ended 4.8 m off. With wheels, the warehouse stays within centimetres.
+  there grows from 10 to 43 cm.
+- **Identical racks without wheels.** With only the laser and the turning measured, the
+  warehouse map is not reliable: eight runs ended between 0.2 and 11.6 m off, most of them by
+  one to two metres. With wheels, the warehouse stays within centimetres.
 - **The recordings have no ground truth.** The check above shows that places seen twice fit
   together. It does not prove that the shape of the whole building is right to the
   centimetre. A second check lays late scans over the older map and counts those that see
