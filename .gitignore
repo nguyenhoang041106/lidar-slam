@@ -1,0 +1,7 @@
+build*/
+site/
+results/tmp/
+data/
+__pycache__/
+node_modules/
+*.pyc
