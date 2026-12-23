@@ -64,9 +64,10 @@ All output is in [`results/`](results).
 - **Bare corridors.** Between two parallel walls every scan looks the same, so distance
   along the corridor comes from the wheels only. With wheels three times worse the error
   there grows from 10 to 43 cm.
-- **Identical racks without wheels.** With only the laser and the turning measured, the
-  warehouse map is not reliable: eight runs ended between 0.2 and 11.6 m off, most of them by
-  one to two metres. With wheels, the warehouse stays within centimetres.
+- **Simulated buildings without wheels.** With only the laser and the turning measured, the
+  scan matcher can slip and nothing notices. Eight runs of the office ended 0.2 to 3.3 m off
+  (median 0.4 m), eight of the warehouse with its identical racks 0.2 to 11.6 m (median
+  1.5 m). With wheels, both stay within centimetres.
 - **The recordings have no ground truth.** The check above shows that places seen twice fit
   together. It does not prove that the shape of the whole building is right to the
   centimetre. A second check lays late scans over the older map and counts those that see

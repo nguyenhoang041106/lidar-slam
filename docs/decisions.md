@@ -57,25 +57,26 @@ This took the most work, and the long museum recording showed why it matters.
    before and after fit when moved in the same way: at least four of them, spread over six
    metres, and three times as many as there are against it. This passes both.
 
-The simulated office shows the difference. These runs use the settings for recordings,
-without wheels:
+The simulated office shows the difference. These are eight runs with the settings for
+recordings and wheels three times worse than usual, each up to 400 seconds long:
 
-| Position error, office | Seed 1 | Seed 2 | Seed 3 |
-|---|---|---|---|
-| No place recognition | 0.26 m | 0.49 m | 0.21 m |
-| 1. Score only | 4.19 m | 3.04 m | 0.45 m |
-| 2. Strict limit | 0.23 m | 0.16 m | 0.22 m |
-| 3. Looser limit | 3.52 m | 3.08 m | 0.25 m |
-| 4. Asking the neighbours | 0.23 m | 0.16 m | 0.22 m |
+| Position error, office | Median | Worst |
+|---|---|---|
+| No place recognition | 7.7 cm | 13 cm |
+| 1. Score only | 2.83 m | 6.1 m |
+| 2. Strict limit | 5.6 cm | 10 cm |
+| 3. Looser limit | 31 cm | 3.2 m |
+| 4. Asking the neighbours | 6.2 cm | 11 cm |
 
-(Measured once with a throwaway program that is not in this repository, before the change
-under [Rooms the robot missed](#rooms-the-robot-missed) gave the robot longer drives.)
+A wrong match is far worse than none. A test compares 1 and 4 on one of these runs. The rest
+of the table, and the numbers below, were measured with throwaway programs that are not in
+this repository.
 
-A wrong match is far worse than none. And there is a case that no rule here solves: in the
-warehouse without wheels, the scan matcher slips along the identical racks by itself. Eight
-such runs ended 0.2 to 11.6 m off (median 1.5 m), against 0.4 to 11.6 m (median 4.3 m) without
-place recognition. With wheels, even three times worse ones, the error there stays in
-centimetres. (These runs, too, came from a throwaway program.)
+No rule here helps when the scan matcher itself slips, and in the simulator without wheels it
+sometimes does. Eight such runs of the office ended 0.2 to 3.3 m off (median 0.4 m). The
+warehouse with its identical racks is worse: 0.2 to 11.6 m (median 1.5 m), and 0.4 to 11.6 m
+(median 4.3 m) without place recognition. With wheels, even three times worse ones, both stay
+within centimetres.
 
 ## Steps that deserve less trust
 

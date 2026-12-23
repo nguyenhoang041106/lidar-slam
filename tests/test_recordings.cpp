@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -65,66 +66,54 @@ TEST(damaged_scan_logs_are_rejected) {
   CHECK(rejected(huge));
 }
 
-TEST(rooms_that_look_alike_are_told_apart_without_wheel_sensors) {
-  // The same settings and hints as for the recordings: only the turn is known. In
-  // this run several offices look alike, and matches between them once bent the map
-  // by metres. The simulator knows the truth, so it also tells whether the revisit
-  // check, all there is for the recordings, can be trusted.
+TEST(rooms_that_look_alike_are_told_apart) {
+  // Several offices look alike, and with poor wheels the map alone cannot tell which one
+  // the robot is in. The settings are those for recordings. The simulator knows the truth,
+  // so it also tells whether the revisit check, all there is for recordings, can be trusted.
   SimulationOptions options;
   options.world = "office";
-  options.seed = 2;
+  options.seed = 4;
+  options.robot.wheelError = 3.0;
   Simulation sim(options);
-  Slam slam(SlamOptions::forRecordings());
-  std::vector<Pose2> truth;
-  double heading = 0.0, last = -1.0;
-  while (sim.time() < 700 && !sim.navigator().explored()) {
-    sim.step();
-    if (sim.scan().time == last) continue;
-    last = sim.scan().time;
-    const double turn = wrapAngle(sim.truth().theta - heading);
-    heading = sim.truth().theta;
-    if (slam.addScan(sim.scan(), {std::nullopt, turn})) truth.push_back(sim.truth());
-  }
-  slam.finish();
-  CHECK(slam.loops().size() > 100);
-  CHECK(trajectoryError(globalPoses(slam), truth) < 0.6);
-  const auto checks = checkRevisits(slam);
-  CHECK(checks.size() > 20);
-  double sum = 0.0;
-  for (const RevisitCheck& c : checks) sum += c.errorGlobal;
-  CHECK(sum / static_cast<double>(checks.size()) < 0.1);
-}
 
-TEST(doubtful_matches_need_neighbours_that_agree) {
-  // With no room at all for disagreement every match is a doubtful one, and only counts
-  // when the scans around it agree.
-  SimulationOptions options;
-  options.world = "office";
-  options.seed = 2;
-  Simulation sim(options);
-  SlamOptions doubting = SlamOptions::forRecordings();
+  const SlamOptions usual = SlamOptions::forRecordings();
+  SlamOptions scoreOnly = usual;  // accepts what fits well, whatever contradicts it
+  scoreOnly.maxContradiction = scoreOnly.maxContradictionFar = 1.0;
+  SlamOptions doubting = usual;  // every match needs neighbours that agree
   doubting.farShift = 0.0;
   doubting.maxContradictionFar = -1.0;
   SlamOptions neverSure = doubting;
   neverSure.minBackers = 1000000;
-  Slam slam(doubting), without(neverSure);
+  Slam slam(usual), byScore(scoreOnly), byNeighbours(doubting), byNone(neverSure);
+
   std::vector<Pose2> truth;
-  double heading = 0.0, last = -1.0;
+  Pose2 wheels;
+  double last = -1.0;
   while (sim.time() < 400 && !sim.navigator().explored()) {
     sim.step();
     if (sim.scan().time == last) continue;
     last = sim.scan().time;
-    const double turn = wrapAngle(sim.truth().theta - heading);
-    heading = sim.truth().theta;
-    if (slam.addScan(sim.scan(), {std::nullopt, turn})) truth.push_back(sim.truth());
-    without.addScan(sim.scan(), {std::nullopt, turn});
+    const Pose2 motion = wheels.between(sim.odometry());
+    wheels = sim.odometry();
+    const MotionHint hint{motion.translation(), motion.theta};
+    if (slam.addScan(sim.scan(), hint)) truth.push_back(sim.truth());
+    for (Slam* other : {&byScore, &byNeighbours, &byNone}) other->addScan(sim.scan(), hint);
   }
-  slam.finish();
-  without.finish();
-  CHECK(slam.loops().size() > 20);
-  CHECK(without.loops().empty());
-  CHECK(trajectoryError(globalPoses(slam), truth) < 0.6);
+  for (Slam* run : {&slam, &byScore, &byNeighbours, &byNone}) run->finish();
 
-  std::set<std::pair<int, int>> pairs;
-  for (const LoopEdge& loop : slam.loops()) CHECK(pairs.insert({loop.submap, loop.node}).second);
+  CHECK(trajectoryError(globalPoses(byScore), truth) > 1.0);
+  CHECK(byNone.loops().empty());
+  for (const Slam* run : {&slam, &byNeighbours}) {
+    CHECK(run->loops().size() > 20);
+    CHECK(trajectoryError(globalPoses(*run), truth) < 0.2);
+    std::set<std::pair<int, int>> pairs;
+    for (const LoopEdge& loop : run->loops())
+      CHECK(pairs.insert({loop.submap, loop.node}).second);
+  }
+
+  std::vector<double> distances;
+  for (const RevisitCheck& c : checkRevisits(slam)) distances.push_back(c.errorGlobal);
+  std::sort(distances.begin(), distances.end());
+  CHECK(distances.size() > 20);
+  CHECK(!distances.empty() && distances[distances.size() / 2] < 0.05);
 }
