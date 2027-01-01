@@ -9,6 +9,8 @@ This is a complete solution in C++20 with nothing but the standard library: scan
 recognition, a sparse solver, a simulator, exploration, and a page that runs the same engine
 in the browser.
 
+**[Try it in the browser](https://nguyenhoang041106.github.io/lidar-slam/)**
+
 ![A simulated robot explores an office. The track by the wheels alone drifts out of the building, the SLAM track stays right](docs/images/simulation.gif)
 
 *Orange: where the robot would believe it is with its wheels alone. Blue: this program.
