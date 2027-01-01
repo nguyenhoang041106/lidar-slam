@@ -1,10 +1,14 @@
 // Command line front end. Run without arguments for help.
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -31,12 +35,15 @@ const char* kHelp =
 
 using Arguments = std::map<std::string, std::string>;
 
-Arguments parse(int argc, char** argv, int from) {
+Arguments parse(int argc, char** argv, int from, std::initializer_list<const char*> known) {
   Arguments out;
   for (int k = from; k < argc; k += 2) {
     if (std::strncmp(argv[k], "--", 2) != 0 || k + 1 >= argc)
       throw std::invalid_argument(std::string("unexpected argument: ") + argv[k]);
-    out[argv[k] + 2] = argv[k + 1];
+    const std::string name = argv[k] + 2;
+    if (std::find(known.begin(), known.end(), name) == known.end())
+      throw std::invalid_argument("unknown option: --" + name);
+    out[name] = argv[k + 1];
   }
   return out;
 }
@@ -44,6 +51,25 @@ Arguments parse(int argc, char** argv, int from) {
 std::string get(const Arguments& a, const std::string& key, const std::string& fallback) {
   const auto it = a.find(key);
   return it == a.end() ? fallback : it->second;
+}
+
+double number(const Arguments& a, const std::string& key, const std::string& fallback) {
+  const std::string text = get(a, key, fallback);
+  char* end = nullptr;
+  const double value = std::strtod(text.c_str(), &end);
+  if (text.empty() || *end != '\0' || !std::isfinite(value))
+    throw std::invalid_argument("--" + key + " needs a number, not '" + text + "'");
+  return value;
+}
+
+std::uint64_t wholeNumber(const Arguments& a, const std::string& key,
+                          const std::string& fallback) {
+  const std::string text = get(a, key, fallback);
+  std::uint64_t value = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (error != std::errc{} || end != text.data() + text.size())
+    throw std::invalid_argument("--" + key + " needs a number, not '" + text + "'");
+  return value;
 }
 
 double seconds(std::chrono::steady_clock::time_point start) {
@@ -60,10 +86,10 @@ void setMode(SlamOptions& options, const std::string& mode) {
 int runSimulation(const Arguments& a) {
   SimulationOptions options;
   options.world = get(a, "world", "office");
-  options.seed = std::stoull(get(a, "seed", "1"));
-  options.robot.wheelError = std::stod(get(a, "wheel-error", "1"));
+  options.seed = wholeNumber(a, "seed", "1");
+  options.robot.wheelError = number(a, "wheel-error", "1");
   setMode(options.slam, get(a, "mode", "full"));
-  const double limit = 60.0 * std::stod(get(a, "minutes", "30"));
+  const double limit = 60.0 * number(a, "minutes", "30");
 
   const auto start = std::chrono::steady_clock::now();
   Simulation sim(options);
@@ -165,6 +191,7 @@ int runGraph(int argc, char** argv) {
   if (argc > 3) {
     std::ofstream out(argv[3]);
     writeG2o(out, graph);
+    if (!out.flush()) throw std::runtime_error(std::string("cannot write ") + argv[3]);
   }
   return 0;
 }
@@ -174,8 +201,9 @@ int runGraph(int argc, char** argv) {
 int main(int argc, char** argv) {
   try {
     const std::string command = argc > 1 ? argv[1] : "";
-    if (command == "sim") return runSimulation(parse(argc, argv, 2));
-    if (command == "run" && argc > 2) return runRecording(argv[2], parse(argc, argv, 3));
+    if (command == "sim") return runSimulation(
+          parse(argc, argv, 2, {"world", "seed", "wheel-error", "minutes", "mode", "out"}));
+    if (command == "run" && argc > 2) return runRecording(argv[2], parse(argc, argv, 3, {"mode", "out", "conflicts"}));
     if (command == "graph" && argc > 2) return runGraph(argc, argv);
     std::fputs(kHelp, command.empty() || command == "--help" ? stdout : stderr);
     return command.empty() || command == "--help" ? 0 : 2;

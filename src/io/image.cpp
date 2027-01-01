@@ -128,6 +128,7 @@ void Image::writePng(const std::string& path) const {
   put32(data, (b << 16) | a);
   putChunk(file, "IDAT", data);
   putChunk(file, "IEND", {});
+  if (!file.flush()) throw std::runtime_error("cannot write " + path);
 }
 
 }  // namespace slam
